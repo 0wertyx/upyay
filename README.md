@@ -8,6 +8,12 @@ A compact monochrome desktop island for Windows. Native C# / WinForms; no Electr
 - The outline crescent is also the executable and system tray icon.
 - Automatic hiding in fullscreen apps is best-effort. Left-click the tray icon to reveal the island manually.
 
+## Bottom dock
+
+The floating dock shows shortcuts from the existing Windows Taskbar shortcut folder (when available) and running windows. Click an app to open or activate it, click the active single-window app to minimize, and click the Start icon to open the native Start menu. Right-click for dock settings. The dock is part of the same executable, and can be disabled from the top island menu.
+
+To use the dock without two taskbars, open **Settings > Personalization > Taskbar > Taskbar behaviors > Automatically hide the taskbar**. This project never hides, replaces or changes Explorer itself.
+
 ## Run
 
 Download or clone the repo, then open `Start-Island.cmd` to compile and run using Windows' built-in .NET Framework compiler. Close the previous Island instance before rebuilding. No admin permissions are needed.
