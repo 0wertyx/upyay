@@ -8,7 +8,7 @@ if not exist "%CSC%" (
   pause
   exit /b 1
 )
-"%CSC%" /nologo /utf8output /codepage:65001 /target:winexe /optimize+ /out:VioletIsland.exe /win32icon:Island.ico /resource:Island.ico,Island.ico /resource:TaskbarStyle.yaml,TaskbarStyle.yaml /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll Island.cs
+"%CSC%" /nologo /utf8output /codepage:65001 /target:winexe /optimize+ /out:VioletIsland.exe /win32icon:Island.ico /resource:Island.ico,Island.ico /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll Island.cs
 if errorlevel 1 (
   echo Build failed. Close the previous Island instance before starting a new build.
   pause
