@@ -1,0 +1,5 @@
+VioletIsland.exe
+*.pdb
+bin/
+obj/
+.vs/
