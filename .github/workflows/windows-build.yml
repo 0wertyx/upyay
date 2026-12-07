@@ -1,0 +1,26 @@
+name: Windows build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native taskbar module (no Explorer attachment)
+        shell: cmd
+        run: call Build-Taskbar.cmd --ci
+      - name: Compile Island GUI (no launch)
+        shell: cmd
+        run: |
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /out:VioletIsland.exe /win32icon:Island.ico /resource:Island.ico,Island.ico /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll Island.cs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upyay-windows-x64
+          path: |
+            VioletIsland.exe
+            TaskbarControl.exe
+            TaskbarTap.dll

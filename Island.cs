@@ -137,6 +137,9 @@ internal sealed class Island : Form
             hoverUntil = clock.ElapsedMilliseconds + 800;
         });
         popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; });
+        popup.Add("Enable native taskbar",false,delegate { NativeTaskbar("enable"); });
+        popup.Add("Restore native taskbar",false,delegate { NativeTaskbar("disable"); });
+        popup.Add("Native taskbar status",false,delegate { NativeTaskbar("status"); });
         popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
@@ -146,6 +149,36 @@ internal sealed class Island : Form
         popup.Add("Exit", false, delegate { Close(); });
         popup.FormClosed += delegate { popup = null; hoverUntil = Math.Max(hoverUntil,clock.ElapsedMilliseconds+350); };
         popup.OpenAt(anchor);
+    }
+    private void NativeTaskbar(string action)
+    {
+        string exe=System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"TaskbarControl.exe");
+        if(!System.IO.File.Exists(exe)) {
+            MessageBox.Show("Build the native module with Build-Taskbar.cmd first. It is experimental and is not enabled automatically.","Island",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            return;
+        }
+        if(action=="enable" && MessageBox.Show("Apply the experimental style to the real Windows Explorer taskbar? Save your work first. You can restore it using the Island menu.","Island",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return;
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+            string result;
+            try {
+                var info=new ProcessStartInfo(exe,action);
+                info.UseShellExecute=false;
+                info.CreateNoWindow=true;
+                info.RedirectStandardOutput=true;
+                info.RedirectStandardError=true;
+                using(var proc=Process.Start(info)) {
+                    var output=proc.StandardOutput.ReadToEndAsync();
+                    var errors=proc.StandardError.ReadToEndAsync();
+                    if(proc.WaitForExit(30000)) result=(output.Result+"\n"+errors.Result).Trim();
+                    else result="The native operation is still pending. Do not start another enable operation; check status from PowerShell.";
+                }
+            } catch(Exception ex) {result=ex.Message;}
+            try {
+                if(!IsDisposed && IsHandleCreated) BeginInvoke((Action)delegate {
+                    MessageBox.Show(string.IsNullOrWhiteSpace(result)?"Native operation completed.":result,"Island taskbar",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                });
+            } catch(InvalidOperationException){}
+        });
     }
     internal static double Smooth(double t)
     {

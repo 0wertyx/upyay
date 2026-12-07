@@ -3,3 +3,9 @@ VioletIsland.exe
 bin/
 obj/
 .vs/
+
+TaskbarControl.exe
+TaskbarTap.dll
+TaskbarTap.lib
+TaskbarTap.exp
+native/build/
