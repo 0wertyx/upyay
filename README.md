@@ -3,7 +3,7 @@
 A compact monochrome desktop island for Windows. Native C# / WinForms; no Electron, web runtime, telemetry, or administrator permissions.
 
 - Slides completely above the primary screen when idle; move the pointer to the top-center edge to reveal it.
-- Click to animate the expanded CPU and memory meters.
+- Click to smoothly expand CPU and memory meters plus volume, mute, previous/next track and play/pause controls. Standard Windows multimedia keys work with compatible players.
 - Right-click for the custom monochrome menu, with options to disable auto-hide, toggle always-on-top, and exit.
 - The outline crescent is also the executable and system tray icon.
 - Automatic hiding in fullscreen apps is best-effort. Left-click the tray icon to reveal the island manually.

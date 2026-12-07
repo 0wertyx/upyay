@@ -41,6 +41,7 @@ internal sealed class Island : Form
     [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
     [DllImport("user32.dll", CharSet=CharSet.Auto)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int maxCount);
 
     private readonly Timer timer = new Timer();
@@ -53,10 +54,17 @@ internal sealed class Island : Form
     private static readonly Color Muted = Color.FromArgb(156,156,156);
     private static readonly Color Accent = Color.FromArgb(232,232,232);
     private readonly float scale;
-    private const int LogicalWidth = 348, MiniHeight = 54, ExpandedHeight = 154;
+    private const int LogicalWidth = 348, MiniHeight = 54, ExpandedHeight = 205;
+    private static readonly byte[] MediaKeys = { 0xAE, 0xAD, 0xAF, 0xB1, 0xB3, 0xB0 };
+    private static readonly string[] ActionNames = { "Volume down", "Mute / unmute", "Volume up", "Previous track", "Play / pause", "Next track" };
+    private readonly ToolTip tips = new ToolTip();
+    private int hoveredAction = -1;
+    private readonly double[] buttonGlow = new double[6];
+    private readonly Tween slide = new Tween(1);
+    private readonly Tween stretch = new Tween(0);
     private bool expanded, manuallyHidden, edgeHide = true, fullscreenHide = true, fullscreen;
     private double reveal = 1, growth;
-    private long lastFrame, lastSample, lastFullscreenCheck, hoverUntil = 1800;
+    private long lastFrame, lastSample, lastFullscreenCheck, hoverUntil = 2000;
     private ulong prevIdle, prevTotal;
     private double cpu, ramUsed, ramTotal;
     private int battery = -1;
@@ -94,8 +102,14 @@ internal sealed class Island : Form
                 TickFrame();
             }
         };
+        tips.InitialDelay=350; tips.ReshowDelay=150; tips.AutoPopDelay=3500;
+        MouseMove += delegate(object s, MouseEventArgs e) { SetHovered(HitAction(e.Location)); };
+        MouseLeave += delegate { SetHovered(-1); };
         MouseUp += delegate(object s, MouseEventArgs e) {
-            if(e.Button == MouseButtons.Left) Toggle();
+            if(e.Button == MouseButtons.Left) {
+                int action=HitAction(e.Location);
+                if(action>=0) InvokeMedia(action); else Toggle();
+            }
             else if(e.Button == MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
         };
         Cursor = Cursors.Hand;
@@ -133,10 +147,53 @@ internal sealed class Island : Form
         popup.FormClosed += delegate { popup = null; hoverUntil = Math.Max(hoverUntil,clock.ElapsedMilliseconds+350); };
         popup.OpenAt(anchor);
     }
-    private static double Approach(double current, double target, double dt, double speed)
+    internal static double Smooth(double t)
     {
-        double next = target + (current-target)*Math.Exp(-dt/speed);
-        return Math.Abs(target-next)<0.004 ? target : next;
+        t=Math.Max(0,Math.Min(1,t));
+        // Quintic easing: zero velocity and acceleration at both ends.
+        return t*t*t*(t*(t*6-15)+10);
+    }
+    private sealed class Tween
+    {
+        private double start, target, value;
+        private long started;
+        private int duration;
+        public Tween(double initial) { start=target=value=initial; }
+        public double Step(double goal,long now,int milliseconds)
+        {
+            value=Sample(now);
+            if(goal!=target) { start=value; target=goal; started=now; duration=milliseconds; }
+            return value=Sample(now);
+        }
+        private double Sample(long now)
+        {
+            if(duration==0 || now>=started+duration) return target;
+            return start+(target-start)*Smooth((now-started)/(double)duration);
+        }
+    }
+    private RectangleF ActionRect(int index) { return new RectangleF(17+53*index,145,47,39); }
+    private int HitAction(Point point)
+    {
+        if(!expanded || growth<0.91) return -1;
+        for(int i=0;i<MediaKeys.Length;i++)
+            if(ActionRect(i).Contains(point.X/scale,point.Y/scale)) return i;
+        return -1;
+    }
+    private void SetHovered(int index)
+    {
+        if(index==hoveredAction) return;
+        hoveredAction=index;
+        tips.SetToolTip(this,index>=0?ActionNames[index]:null);
+        if(Visible) Invalidate();
+    }
+    private void InvokeMedia(int index)
+    {
+        if(index<0 || index>=MediaKeys.Length) return;
+        // Standard Windows multimedia keys; no player-specific integration.
+        byte key=MediaKeys[index];
+        keybd_event(key,0,0,UIntPtr.Zero);
+        keybd_event(key,0,2,UIntPtr.Zero);
+        hoverUntil=clock.ElapsedMilliseconds+900;
     }
     private void TickFrame()
     {
@@ -154,19 +211,30 @@ internal sealed class Island : Form
         bool atEdge = overX && p.Y>=screen.Top && p.Y<=screen.Top+Math.Max(3,(int)(4*scale));
         bool overIsland = reveal>0.05 && overX && p.Y>=screen.Top &&
             p.Y<=screen.Top+(int)((MiniHeight+(ExpandedHeight-MiniHeight)*growth+12)*scale);
-        if(atEdge || overIsland || popup!=null) hoverUntil=now+520;
+        if(atEdge || overIsland || popup!=null) hoverUntil=now+700;
         bool show = !manuallyHidden && !fullscreen && (!edgeHide || now<hoverUntil);
         if(popup!=null && !manuallyHidden) show=true;
         double oldR=reveal, oldG=growth;
-        reveal=Approach(reveal,show?1:0,dt,55);
-        growth=Approach(growth,expanded?1:0,dt,44);
-        bool moving = reveal!=oldR || growth!=oldG;
+        reveal=slide.Step(show?1:0,now,show?480:420);
+        growth=stretch.Step(expanded?1:0,now,420);
+        bool moving=reveal!=oldR || growth!=oldG;
+        bool glowMoving=false;
+        if(!expanded || !show) SetHovered(-1);
+        for(int i=0;i<buttonGlow.Length;i++) {
+            double goal=i==hoveredAction?1:0;
+            double old=buttonGlow[i];
+            buttonGlow[i]=goal+(old-goal)*Math.Exp(-dt/65.0);
+            if(Math.Abs(goal-buttonGlow[i])<0.01) buttonGlow[i]=goal;
+            if(old!=buttonGlow[i]) glowMoving=true;
+        }
         if(moving || reveal>0) LayoutFrame();
         if(reveal>0 && !Visible) Show();
         if(reveal==0 && Visible) Hide();
-        if(growth!=oldG && Visible) Invalidate();
-        // 60 Hz only while moving; an inexpensive edge check when resting.
-        int interval = moving ? 16 : (reveal>0 ? 40 : 60);
+        if((growth!=oldG || glowMoving) && Visible) Invalidate();
+        // Keep the fast timer running on the very first tick of a tween,
+        // even if both values still equal their starting values.
+        bool targetPending=reveal!=(show?1:0) || growth!=(expanded?1:0);
+        int interval=(moving || targetPending || glowMoving) ? 16 : (reveal>0 ? 40 : 60);
         if(timer.Interval!=interval) timer.Interval=interval;
     }
     private void LayoutFrame()
@@ -277,6 +345,34 @@ internal sealed class Island : Form
             }
         }
     }
+    private void DrawAction(Graphics g,int index)
+    {
+        RectangleF r=ActionRect(index);
+        int shade=22+(int)(buttonGlow[index]*32);
+        FillRound(g,r,12,Color.FromArgb(shade,shade,shade));
+        using(var pen=new Pen(White,1.6f)) {
+            pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
+            float x=r.X+r.Width/2, y=r.Y+r.Height/2;
+            if(index<=2) {
+                g.DrawLines(pen,new PointF[]{new PointF(x-10,y-3),new PointF(x-6,y-3),new PointF(x-1,y-7),new PointF(x-1,y+7),new PointF(x-6,y+3),new PointF(x-10,y+3),new PointF(x-10,y-3)});
+                if(index!=1) g.DrawLine(pen,x+3,y,x+10,y);
+                if(index==2) g.DrawLine(pen,x+6.5f,y-3.5f,x+6.5f,y+3.5f);
+                if(index==1) {
+                    g.DrawLine(pen,x+3,y-4,x+10,y+4);
+                    g.DrawLine(pen,x+10,y-4,x+3,y+4);
+                }
+            } else if(index==4) {
+                // Combined play/pause symbol (application state is not assumed).
+                g.DrawPolygon(pen,new PointF[]{new PointF(x-8,y-6),new PointF(x-8,y+6),new PointF(x,y)});
+                g.DrawLine(pen,x+4,y-6,x+4,y+6);
+                g.DrawLine(pen,x+8,y-6,x+8,y+6);
+            } else {
+                float d=index==3?-1:1;
+                g.DrawPolygon(pen,new PointF[]{new PointF(x-5*d,y-6),new PointF(x-5*d,y+6),new PointF(x+4*d,y)});
+                g.DrawLine(pen,x+7*d,y-6,x+7*d,y+6);
+            }
+        }
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
@@ -308,6 +404,8 @@ internal sealed class Island : Form
             using(var p=new Pen(Color.FromArgb(49,49,49))) g.DrawLine(p,18,54,330,54);
             Meter(g,"RAM",ramUsed.ToString("0.0",CultureInfo.InvariantCulture)+" / "+ramTotal.ToString("0.0",CultureInfo.InvariantCulture)+" GB",ramTotal>0?ramUsed/ramTotal:0,21,70);
             Meter(g,"CPU",Math.Round(cpu).ToString()+"%",cpu/100,190,70);
+            using(var p=new Pen(Color.FromArgb(49,49,49))) g.DrawLine(p,18,132,330,132);
+            for(int i=0;i<MediaKeys.Length;i++) DrawAction(g,i);
         }
     }
     protected override void Dispose(bool disposing) {
@@ -315,7 +413,7 @@ internal sealed class Island : Form
             shuttingDown=true;
             timer.Stop(); timer.Dispose();
             if(popup!=null) { popup.Close(); popup=null; }
-            tray.Visible=false; tray.Dispose();
+            tray.Visible=false; tray.Dispose(); tips.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();
             if(ownedIcon!=null) ownedIcon.Dispose();
         }
@@ -326,6 +424,7 @@ internal sealed class IslandMenu : Form
 {
     private readonly float scale;
     private readonly Timer fade = new Timer();
+    private readonly Stopwatch fadeClock = new Stopwatch();
     private readonly Font itemFont = new Font("Segoe UI",12,FontStyle.Regular,GraphicsUnit.Pixel);
     private int count;
     private bool closing;
@@ -336,11 +435,11 @@ internal sealed class IslandMenu : Form
         ShowInTaskbar=false; TopMost=true; BackColor=Color.FromArgb(15,15,15);
         if(icon!=null) Icon=icon;
         AutoScaleMode=AutoScaleMode.None;
-        KeyPreview=true; Opacity=0.12;
+        KeyPreview=true; Opacity=0.02;
         KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape) Close(); };
         Deactivate+=delegate { if(!closing) Close(); };
         fade.Interval=16;
-        fade.Tick+=delegate { Opacity=Math.Min(1,Opacity+0.14); if(Opacity>=1) fade.Stop(); };
+        fade.Tick+=delegate { Opacity=0.02+0.98*Island.Smooth(fadeClock.ElapsedMilliseconds/220.0); if(Opacity>=1) fade.Stop(); };
     }
     private int Px(float n) { return (int)Math.Round(n*scale); }
     public void Add(string label,bool selected,Action action)
@@ -364,7 +463,7 @@ internal sealed class IslandMenu : Form
         Location=new Point(Math.Max(work.Left,Math.Min(point.X,work.Right-Width)),
             Math.Max(work.Top,Math.Min(point.Y+Px(7),work.Bottom-Height)));
         using(var p=Island.Round(new RectangleF(0,0,Width,Height),13*scale)) Region=new Region(p);
-        Show(); Activate(); fade.Start();
+        Show(); Activate(); fadeClock.Restart(); fade.Start();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
