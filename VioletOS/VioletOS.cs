@@ -1,0 +1,241 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace VioletOS {
+    static class Program {
+        [STAThread] static int Main(string[] args) {
+            if (args.Length > 0 && args[0] == "--self-test") {
+                Rectangle[] tiles = Native.TileRects(new Rectangle(10, 20, 1000, 620), 3);
+                if(tiles.Length != 3) return 1;
+                Rectangle bounds=new Rectangle(10,20,1000,620);
+                for(int i=0;i<tiles.Length;i++) {
+                    if(!bounds.Contains(tiles[i])||tiles[i].Width<=0||tiles[i].Height<=0) return 2;
+                    for(int j=0;j<i;j++) if(tiles[i].IntersectsWith(tiles[j])) return 3;
+                }
+                return 0;
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var mutex = new System.Threading.Mutex(false, @"Local\VioletOSPreview")) {
+                if (!mutex.WaitOne(0)) return 0;
+                try { Application.Run(new Desktop()); } finally { mutex.ReleaseMutex(); }
+            }
+            return 0;
+        }
+    }
+
+    static class Native {
+        [StructLayout(LayoutKind.Sequential)] struct Memory {
+            public uint Length, Load;
+            public ulong Total, Available, PageTotal, PageAvailable, VirtualTotal, VirtualAvailable, VirtualExtended;
+        }
+        [StructLayout(LayoutKind.Sequential)] struct FileTime {
+            public uint Low, High;
+            public ulong Value { get { return ((ulong)High << 32) | Low; } }
+        }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref Memory m);
+        [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out FileTime idle,out FileTime kernel,out FileTime user);
+        [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr window);
+        [DllImport("user32.dll")] internal static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] internal static extern bool IsZoomed(IntPtr window);
+        [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(IntPtr window,int cmd);
+        [DllImport("user32.dll",SetLastError=true)] internal static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int w,int h,uint flags);
+        static ulong lastIdle,lastTotal;
+        internal static string Ram() {
+            var m = new Memory(); m.Length = (uint)Marshal.SizeOf(typeof(Memory));
+            if (!GlobalMemoryStatusEx(ref m)) return "—";
+            return String.Format("{0:0.0} / {1:0.0} GB",(m.Total-m.Available)/1073741824.0,m.Total/1073741824.0);
+        }
+        internal static string Cpu() {
+            FileTime i,k,u;
+            if (!GetSystemTimes(out i,out k,out u)) return "—";
+            ulong total=k.Value+u.Value, idle=i.Value;
+            string result="—";
+            if(lastTotal!=0 && total>lastTotal && idle>=lastIdle) result=String.Format("{0:0}%",Math.Max(0,Math.Min(100,100.0*(1-(idle-lastIdle)/(double)(total-lastTotal)))));
+            lastIdle=idle;lastTotal=total;return result;
+        }
+        internal static Rectangle[] TileRects(Rectangle a,int n) {
+            if(n<1 || n>4) return new Rectangle[0];
+            int cols=n==1 ? 1 : 2, rows=n<=2 ? 1 : 2, gap=10;
+            var result=new Rectangle[n];
+            for(int i=0;i<n;i++) {
+                int col=i%cols,row=i/cols;
+                int x=a.Left+(a.Width-gap)*col/cols+gap;
+                int y=a.Top+(a.Height-gap)*row/rows+gap;
+                int r=a.Left+(a.Width-gap)*(col+1)/cols;
+                int b=a.Top+(a.Height-gap)*(row+1)/rows;
+                result[i]=new Rectangle(x,y,Math.Max(1,r-x),Math.Max(1,b-y));
+            }
+            return result;
+        }
+    }
+
+    sealed class Shortcut {
+        internal string Name, Sub, Target, Glyph;
+        internal Shortcut(string name,string sub,string target,string glyph){Name=name;Sub=sub;Target=target;Glyph=glyph;}
+    }
+
+    sealed class Desktop : Form {
+        static readonly Color Ink=Color.FromArgb(12,12,15), Card=Color.FromArgb(22,22,27), Edge=Color.FromArgb(48,46,58), White=Color.FromArgb(234,232,240), Muted=Color.FromArgb(143,141,156), Accent=Color.FromArgb(179,155,248);
+        readonly Timer clock=new Timer(), animation=new Timer();
+        readonly List<Hit> hits=new List<Hit>();
+        readonly Shortcut[][] desks = {
+            new[]{new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Browser","Default browser","https://www.google.com","W"),new Shortcut("Settings","Windows settings","ms-settings:","S")},
+            new[]{new Shortcut("Editor","Notepad","notepad.exe","N"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Calculator","Calculator","calc.exe","C")},
+            new[]{new Shortcut("Games","Installed apps","ms-settings:appsfeatures","G"),new Shortcut("Sound","Audio settings","ms-settings:sound","A"),new Shortcut("Display","Display settings","ms-settings:display","D"),new Shortcut("Network","Network settings","ms-settings:network","W")},
+            new[]{new Shortcut("Startup","Startup apps","ms-settings:startupapps","S"),new Shortcut("Storage","Storage settings","ms-settings:storagesense","D"),new Shortcut("Apps","Installed apps","ms-settings:appsfeatures","A"),new Shortcut("Taskbar","Taskbar settings","ms-settings:taskbar","T")}
+        };
+        readonly string[] names={"Home","Focus","Play","System"};
+        string ram="—",cpu="—",status="Ready", query="";
+        int desk=0, page=0;
+        bool islandOpen, islandHover;
+        float islandAmount;
+        Point mouse=new Point(-100,-100);
+        TextBox search;
+        Rectangle islandBounds;
+        readonly Font display=new Font("Segoe UI",32,FontStyle.Bold);
+        readonly Font heading=new Font("Segoe UI",15,FontStyle.Bold);
+        readonly Font normal=new Font("Segoe UI",11);
+        readonly Font small=new Font("Segoe UI",9);
+        readonly Font glyph=new Font("Consolas",14,FontStyle.Bold);
+
+        sealed class Hit { internal Rectangle Rect; internal Action Click; internal Hit(Rectangle r,Action a){Rect=r;Click=a;} }
+        internal Desktop() {
+            Text="VioletOS · Workspace preview"; BackColor=Ink; ForeColor=White;
+            StartPosition=FormStartPosition.CenterScreen; Size=new Size(1200,780); MinimumSize=new Size(820,620);
+            WindowState=FormWindowState.Maximized; FormBorderStyle=FormBorderStyle.Sizable;
+            DoubleBuffered=true; KeyPreview=true; AutoScaleMode=AutoScaleMode.Dpi;
+            search=new TextBox { BorderStyle=BorderStyle.None, BackColor=Card, ForeColor=White, Font=normal, Visible=false };
+            search.TextChanged += delegate { query=search.Text; Invalidate(); };
+            Controls.Add(search);
+            clock.Interval=1000;clock.Tick+=delegate{ram=Native.Ram();cpu=Native.Cpu();Invalidate();};
+            ram=Native.Ram();cpu=Native.Cpu();clock.Start();
+            animation.Interval=16; animation.Tick+=delegate {
+                float target=islandOpen||islandHover?1f:0f;
+                islandAmount+=(target-islandAmount)*0.17f;
+                if(Math.Abs(target-islandAmount)<0.01){islandAmount=target;animation.Stop();}
+                Invalidate();
+            };
+            KeyDown+=delegate(object s,KeyEventArgs e){
+                if(e.KeyCode==Keys.Escape){if(page!=0) SetPage(0);else if(islandOpen){islandOpen=false;animation.Start();}else Close();e.Handled=true;}
+                if(e.Alt && e.KeyCode==Keys.T){SetPage(3);e.Handled=true;}
+                if(e.Alt && e.KeyCode==Keys.S){SetPage(2);e.Handled=true;}
+                if(e.Control && e.KeyCode==Keys.K){SetPage(1);search.Focus();e.Handled=true;}
+                if(e.Control && (int)e.KeyCode>=(int)Keys.D1 && (int)e.KeyCode<=(int)Keys.D4){desk=(int)e.KeyCode-(int)Keys.D1;SetPage(0);e.Handled=true;}
+            };
+            Resize+=delegate{PlaceSearch();Invalidate();};
+        }
+        protected override void Dispose(bool disposing) {
+            if(disposing){clock.Dispose();animation.Dispose();display.Dispose();heading.Dispose();normal.Dispose();small.Dispose();glyph.Dispose();}
+            base.Dispose(disposing);
+        }
+        void PlaceSearch(){if(search!=null){search.SetBounds(48,154,Math.Max(100,ClientSize.Width-96),32);}}
+        void SetPage(int p){page=p;search.Visible=p==1;if(p!=1)search.Clear();PlaceSearch();Invalidate();}
+        static GraphicsPath Rounded(Rectangle r,int radius){
+            int d=Math.Max(2,Math.Min(radius*2,Math.Min(r.Width,r.Height)));
+            var p=new GraphicsPath();p.AddArc(r.X,r.Y,d,d,180,90);p.AddArc(r.Right-d,r.Y,d,d,270,90);p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.X,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;
+        }
+        void Fill(Graphics g,Rectangle r,Color c,int radius){if(r.Width<=0||r.Height<=0)return;using(var p=Rounded(r,radius))using(var b=new SolidBrush(c))g.FillPath(b,p);}
+        void Outline(Graphics g,Rectangle r,Color c,int radius){if(r.Width<=0||r.Height<=0)return;using(var p=Rounded(r,radius))using(var b=new Pen(c))g.DrawPath(b,p);}
+        void Txt(Graphics g,string s,Font f,Color c,Rectangle r,ContentAlignment align=ContentAlignment.MiddleLeft){
+            TextFormatFlags flags=TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
+            flags|=align==ContentAlignment.MiddleCenter?TextFormatFlags.HorizontalCenter:align==ContentAlignment.MiddleRight?TextFormatFlags.Right:TextFormatFlags.Left;
+            TextRenderer.DrawText(g,s,f,r,c,flags);
+        }
+        void Button(Graphics g,Rectangle r,string title,Action a,bool active=false){
+            bool hover=r.Contains(mouse);
+            Fill(g,r,active?Color.FromArgb(49,40,68):hover?Color.FromArgb(38,36,45):Card,11);
+            Outline(g,r,active?Accent:Edge,11);Txt(g,title,small,active?Accent:White,r,ContentAlignment.MiddleCenter);hits.Add(new Hit(r,a));
+        }
+        void CardShortcut(Graphics g,Rectangle r,Shortcut item){
+            Fill(g,r,r.Contains(mouse)?Color.FromArgb(34,31,42):Card,17);Outline(g,r,Edge,17);
+            bool compact=r.Height<110;
+            Rectangle icon=new Rectangle(r.X+14,r.Y+(compact?(r.Height-36)/2:15),compact?36:40,compact?36:40);Fill(g,icon,Color.FromArgb(41,34,56),12);
+            Txt(g,item.Glyph,glyph,Accent,icon,ContentAlignment.MiddleCenter);
+            Txt(g,item.Name,compact?normal:heading,White,compact?new Rectangle(r.X+58,r.Y+10,r.Width-66,26):new Rectangle(r.X+14,r.Y+62,r.Width-28,29));
+            Txt(g,item.Sub,small,Muted,compact?new Rectangle(r.X+58,r.Y+36,r.Width-66,22):new Rectangle(r.X+14,r.Y+91,r.Width-28,23));hits.Add(new Hit(r,delegate{Launch(item.Target);}));
+        }
+        void Launch(string target){
+            try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});status="Opened "+target;}
+            catch(Exception ex){status=ex.Message;}
+            Invalidate();
+        }
+        protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);mouse=e.Location;bool hover= islandBounds.Contains(mouse)|| (mouse.Y<=8&&Math.Abs(mouse.X-ClientSize.Width/2)<180);if(hover!=islandHover){islandHover=hover;animation.Start();}Cursor=hits.Exists(h=>h.Rect.Contains(mouse))?Cursors.Hand:Cursors.Default;Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);mouse=new Point(-100,-100);islandHover=false;animation.Start();Invalidate();}
+        protected override void OnMouseClick(MouseEventArgs e){base.OnMouseClick(e);if(e.Button!=MouseButtons.Left)return;for(int i=hits.Count-1;i>=0;i--){if(hits[i].Rect.Contains(e.Location)){hits[i].Click();Invalidate();break;}}}
+        protected override void OnPaint(PaintEventArgs e){
+            base.OnPaint(e);Graphics g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;hits.Clear();
+            int w=ClientSize.Width,h=ClientSize.Height;
+            if(w<1||h<1)return;
+            using(var bg=new LinearGradientBrush(ClientRectangle,Ink,Color.FromArgb(23,17,31),65f))g.FillRectangle(bg,ClientRectangle);
+            Txt(g,"◐  VIOLET",heading,White,new Rectangle(30,19,170,34));
+            Txt(g,DateTime.Now.ToString("HH:mm"),heading,White,new Rectangle(w-190,19,155,34),ContentAlignment.MiddleRight);
+            Txt(g,page==1?"Find an app":page==2?"System controls":page==3?"Arrange windows":names[desk],display,White,new Rectangle(42,75,w-84,65));
+            Txt(g,page==0?"A quiet space for your work.":page==1?"Search the built-in shortcuts.":page==2?"Open native Windows settings; no services are disabled.":"Choose up to four open windows to arrange.",normal,Muted,new Rectangle(45,132,w-90,24));
+            int start=page==1?200:188, width=Math.Max(120,(w-96-3*12)/4);
+            if(page==0){for(int i=0;i<desks[desk].Length;i++)CardShortcut(g,new Rectangle(42+i*(width+12),start,width,126),desks[desk][i]);}
+            else if(page==1){
+                var seen=new HashSet<string>();int i=0;int height=Math.Max(64,Math.Min(126,(h-110-start-24)/3));
+                foreach(var group in desks)foreach(var s in group){if(!seen.Add(s.Target)||(!String.IsNullOrEmpty(query)&&s.Name.IndexOf(query,StringComparison.OrdinalIgnoreCase)<0&&s.Sub.IndexOf(query,StringComparison.OrdinalIgnoreCase)<0))continue;
+                    int y=start+(i/4)*(height+12);if(y+height>h-102)break;CardShortcut(g,new Rectangle(42+(i%4)*(width+12),y,width,height),s);i++;}
+            }else if(page==2){for(int i=0;i<desks[3].Length;i++)CardShortcut(g,new Rectangle(42+i*(width+12),start,width,126),desks[3][i]);
+                Txt(g,"Windows Defender, updates, drivers and the page file remain untouched.",normal,Muted,new Rectangle(45,start+145,w-90,35));
+            }else{
+                Button(g,new Rectangle(42,start,Math.Min(280,w-84),52),"Choose windows",ShowTiler);
+                Txt(g,"Windows keep their normal title bars and taskbar buttons.",normal,Muted,new Rectangle(44,start+65,w-88,36));
+            }
+            if(page==0&&h>610){
+                Rectangle panel=new Rectangle(42,340,w-84,106);Fill(g,panel,Card,15);Outline(g,panel,Edge,15);
+                string battery=SystemInformation.PowerStatus.BatteryLifePercent<0?"—":String.Format("{0:0}%",100*SystemInformation.PowerStatus.BatteryLifePercent);
+                Txt(g,"MEMORY",small,Muted,new Rectangle(60,354,150,25));Txt(g,ram,heading,White,new Rectangle(60,380,210,38));
+                Txt(g,"CPU",small,Muted,new Rectangle(w/3+30,354,150,25));Txt(g,cpu,heading,White,new Rectangle(w/3+30,380,150,38));
+                Txt(g,"BATTERY",small,Muted,new Rectangle(2*w/3,354,150,25));Txt(g,battery,heading,White,new Rectangle(2*w/3,380,150,38));
+            }
+            int bottom=h-70;Rectangle bar=new Rectangle(24,bottom,w-48,54);Fill(g,bar,Color.FromArgb(15,15,18),16);Outline(g,bar,Edge,16);
+            for(int i=0;i<4;i++){int index=i;Button(g,new Rectangle(35+i*62,bottom+8,56,38),(i+1).ToString("00"),delegate{desk=index;SetPage(0);},desk==i&&page==0);}
+            int right=w-36;
+            Button(g,new Rectangle(right-75,bottom+8,75,38),"Exit",Close);right-=83;
+            Button(g,new Rectangle(right-85,bottom+8,85,38),"System",delegate{SetPage(2);},page==2);right-=93;
+            Button(g,new Rectangle(right-72,bottom+8,72,38),"Tile",delegate{SetPage(3);},page==3);right-=80;
+            Button(g,new Rectangle(right-85,bottom+8,85,38),"Search",delegate{SetPage(1);search.Focus();},page==1);
+            Txt(g,status,small,Muted,new Rectangle(43,h-100,w-86,22));
+            int iw=240+(int)(160*islandAmount),ih=36+(int)(56*islandAmount);
+            islandBounds=new Rectangle((w-iw)/2,0,iw,ih);
+            Fill(g,islandBounds,Color.FromArgb(8,8,10),18);Outline(g,islandBounds,Edge,18);
+            Txt(g,"◐   "+DateTime.Now.ToString("HH:mm")+"    ·    "+cpu,normal,White,new Rectangle(islandBounds.X+8,2,iw-16,32),ContentAlignment.MiddleCenter);
+            hits.Add(new Hit(new Rectangle(islandBounds.X,0,iw,35),delegate{islandOpen=!islandOpen;animation.Start();}));
+            if(islandAmount>0.82f){Txt(g,"RAM "+ram,small,Muted,new Rectangle(islandBounds.X+10,37,iw-20,22),ContentAlignment.MiddleCenter);Button(g,new Rectangle(islandBounds.X+12,61,iw-24,25),"System settings",delegate{SetPage(2);islandOpen=false;animation.Start();});}
+        }
+        void ShowTiler(){
+            using(var dialog=new Form{Text="Arrange open windows",StartPosition=FormStartPosition.CenterParent,Size=new Size(520,410),BackColor=Card,ForeColor=White,MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog})
+            using(var list=new CheckedListBox{Dock=DockStyle.Fill,BackColor=Card,ForeColor=White,CheckOnClick=true,Font=normal})
+            using(var apply=new Button{Text="Arrange selected windows",Dock=DockStyle.Bottom,Height=46,FlatStyle=FlatStyle.Flat,BackColor=Edge,ForeColor=White}){
+                var handles=new List<IntPtr>();
+                int ownId; using(Process own=Process.GetCurrentProcess())ownId=own.Id;
+                foreach(Process process in Process.GetProcesses()){
+                    using(process){try{if(process.Id==ownId||process.MainWindowHandle==IntPtr.Zero||String.IsNullOrWhiteSpace(process.MainWindowTitle))continue;handles.Add(process.MainWindowHandle);list.Items.Add(process.MainWindowTitle);}catch{}}
+                }
+                apply.Click+=delegate{
+                    int n=list.CheckedIndices.Count;
+                    if(n<1||n>4){MessageBox.Show(dialog,"Select one to four windows.");return;}
+                    Rectangle[] tiles=Native.TileRects(Screen.FromControl(this).WorkingArea,n);
+                    int moved=0;
+                    for(int i=0;i<n;i++){
+                        IntPtr handle=handles[list.CheckedIndices[i]];if(!Native.IsWindow(handle))continue;
+                        if(Native.IsIconic(handle)||Native.IsZoomed(handle))Native.ShowWindowAsync(handle,9);
+                        Rectangle r=tiles[i];if(Native.SetWindowPos(handle,IntPtr.Zero,r.X,r.Y,r.Width,r.Height,0x0004|0x0010))moved++;
+                    }
+                    status="Arranged "+moved+" of "+n+" windows";dialog.DialogResult=DialogResult.OK;
+                };
+                dialog.Controls.Add(list);dialog.Controls.Add(apply);dialog.ShowDialog(this);
+                if(dialog.DialogResult==DialogResult.OK)WindowState=FormWindowState.Minimized;
+            }
+        }
+    }
+}

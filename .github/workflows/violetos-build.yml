@@ -1,0 +1,31 @@
+name: VioletOS preview build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile x64 native Windows workspace
+        shell: cmd
+        run: |
+          if not exist dist mkdir dist
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /utf8output /codepage:65001 /platform:x64 /target:winexe /optimize+ /out:dist\VioletOS.exe /win32icon:Island.ico /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll VioletOS\VioletOS.cs
+          if errorlevel 1 exit /b 1
+          copy VioletOS\README.md dist\README.md
+      - name: Verify tiling geometry
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Join-Path $PWD 'dist\VioletOS.exe') -ArgumentList '--self-test' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: violetos-preview-windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
