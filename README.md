@@ -1,14 +1,15 @@
 # Island
 
-A small monochrome desktop island for Windows. Built with native WinForms and C#; no Electron, web runtime, telemetry, or administrator permissions.
+A compact monochrome desktop island for Windows. Native C# / WinForms; no Electron, web runtime, telemetry, or administrator permissions.
 
-- Clock, date, memory usage and battery status.
-- Click to expand CPU and memory meters.
-- Right-click or use the notification-area menu to hide, toggle always-on-top or exit.
-- Best-effort automatic hiding in fullscreen apps.
+- Slides completely above the primary screen when idle; move the pointer to the top-center edge to reveal it.
+- Click to animate the expanded CPU and memory meters.
+- Right-click for the custom monochrome menu, with options to disable auto-hide, toggle always-on-top, and exit.
+- The outline crescent is also the executable and system tray icon.
+- Automatic hiding in fullscreen apps is best-effort. Left-click the tray icon to reveal the island manually.
 
 ## Run
 
-Extract the project and double-click `Start-Island.cmd`. It uses the Windows .NET Framework compiler to build the executable on first run. To rebuild after editing, exit Island and delete the generated `VioletIsland.exe`.
+Download or clone the repo, then open `Start-Island.cmd` to compile and run using Windows' built-in .NET Framework compiler. Close the previous Island instance before rebuilding. No admin permissions are needed.
 
-The prototype targets Windows 10/11 and the primary monitor. Actual memory usage and Windows runtime behavior must be verified on the target PC.
+The prototype targets Windows 10/11 on the primary display. Actual memory usage and behavior need verification on the target PC.
