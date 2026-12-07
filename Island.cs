@@ -70,7 +70,6 @@ internal sealed class Island : Form
     private int battery = -1;
     private bool plugged;
     private IslandMenu popup;
-    private DesktopDock dock;
     private System.Drawing.Icon ownedIcon;
     private bool shuttingDown;
 
@@ -118,8 +117,6 @@ internal sealed class Island : Form
         KeyDown += delegate(object s, KeyEventArgs e) {
             if(e.KeyCode==Keys.Escape && expanded) Toggle();
         };
-        dock=new DesktopDock(scale,ownedIcon,delegate { Close(); });
-        Shown+=delegate { dock.SetEnabled(true); };
         LayoutFrame();
         ReadStats();
         timer.Interval = 16;
@@ -140,7 +137,10 @@ internal sealed class Island : Form
             hoverUntil = clock.ElapsedMilliseconds + 800;
         });
         popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; });
-        popup.Add("Bottom dock", dock!=null && dock.DockEnabled, delegate { if(dock!=null) dock.SetEnabled(!dock.DockEnabled); });
+        popup.Add("Copy taskbar theme",false,delegate { CopyTaskbarTheme(); });
+        popup.Add("Open Taskbar Styler",false,delegate {
+            try { Process.Start("https://windhawk.net/mods/windows-11-taskbar-styler"); } catch { }
+        });
         popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
@@ -150,6 +150,18 @@ internal sealed class Island : Form
         popup.Add("Exit", false, delegate { Close(); });
         popup.FormClosed += delegate { popup = null; hoverUntil = Math.Max(hoverUntil,clock.ElapsedMilliseconds+350); };
         popup.OpenAt(anchor);
+    }
+    private void CopyTaskbarTheme()
+    {
+        try {
+            using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("TaskbarStyle.yaml")) {
+                if(stream==null) throw new InvalidOperationException("Theme resource not found.");
+                using(var reader=new System.IO.StreamReader(stream)) Clipboard.SetText(reader.ReadToEnd());
+            }
+            tray.ShowBalloonTip(2500,"Island","Theme copied. Paste it in Taskbar Styler > Settings > Textual mode.",ToolTipIcon.Info);
+        } catch(Exception ex) {
+            MessageBox.Show("Could not copy the theme. Open TaskbarStyle.yaml from the project folder.\n"+ex.Message,"Island",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        }
     }
     internal static double Smooth(double t)
     {
@@ -416,7 +428,6 @@ internal sealed class Island : Form
         if(disposing && !shuttingDown) {
             shuttingDown=true;
             timer.Stop(); timer.Dispose();
-            if(dock!=null) { dock.Dispose(); dock=null; }
             if(popup!=null) { popup.Close(); popup=null; }
             tray.Visible=false; tray.Dispose(); tips.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();

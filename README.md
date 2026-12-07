@@ -8,11 +8,19 @@ A compact monochrome desktop island for Windows. Native C# / WinForms; no Electr
 - The outline crescent is also the executable and system tray icon.
 - Automatic hiding in fullscreen apps is best-effort. Left-click the tray icon to reveal the island manually.
 
-## Bottom dock
+## Native Windows 11 taskbar — Obsidian
 
-The floating dock shows shortcuts from the existing Windows Taskbar shortcut folder (when available) and running windows. Click an app to open or activate it, click the active single-window app to minimize, and click the Start icon to open the native Start menu. Right-click for dock settings. The dock is part of the same executable, and can be disabled from the top island menu.
+Island includes an original monochrome theme for the actual Windows taskbar, not a separate imitation. The theme is declarative XAML styling, interpreted by the existing [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) mod for Windhawk. Island itself does not inject code, change Explorer binaries, install Windhawk, or alter system taskbar settings.
 
-To use the dock without two taskbars, open **Settings > Personalization > Taskbar > Taskbar behaviors > Automatically hide the taskbar**. This project never hides, replaces or changes Explorer itself.
+1. Install or open Windhawk and install **Windows 11 Taskbar Styler**.
+2. Back up the mod's existing settings if you already use a theme.
+3. Right-click Island and select **Copy taskbar theme**, or copy the entire content of `TaskbarStyle.yaml`.
+4. Open the mod's **Settings > Textual mode**, replace the existing theme text, and save.
+5. Disable the Taskbar Styler mod to return to the original Windows appearance. If you previously enabled automatic taskbar hiding, turn that off in Windows settings to keep the native bar visible.
+
+The theme preserves native pinned apps, window grouping, thumbnails, the Start button, system tray, notifications and taskbar menus. The previous standalone dock has been removed. Taskbar selectors can differ between Windows builds; test the result and disable the theme if there is a layout issue.
+
+Selector and format documentation: [Windows 11 taskbar styling guide](https://github.com/ramensoftware/windows-11-taskbar-styling-guide).
 
 ## Run
 
