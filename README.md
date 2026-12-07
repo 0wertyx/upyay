@@ -23,6 +23,10 @@ No arbitrary process target, remote code download, generic DLL path argument, or
 
 Microsoft API: [InitializeXamlDiagnosticsEx](https://learn.microsoft.com/windows/win32/api/xamlom/nf-xamlom-initializexamldiagnosticsex).
 
+## GitHub Actions build
+
+The standalone Island GUI is compiled by the **Windows Island build** workflow on pushes to main. Open the repository's Actions tab, choose the workflow and a successful run, then download the `upyay-island-windows-x64` artifact. Extract it and start `VioletIsland.exe` directly; no Visual Studio compiler is needed on the target machine. The experimental Explorer module is not part of this artifact.
+
 ## Run
 
 Download or clone the repo, then open `Start-Island.cmd` to compile and run using Windows' built-in .NET Framework compiler. Close the previous Island instance before rebuilding. No admin permissions are needed.
