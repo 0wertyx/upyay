@@ -11,17 +11,19 @@ using System.Windows.Forms;
 internal static class Program
 {
     [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
-    [STAThread] static void Main()
+    [STAThread] static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--self-test") return VioletOS.Program.SelfTest();
         try { SetProcessDPIAware(); } catch { }
         bool first;
         using (var mutex = new System.Threading.Mutex(true, "Local\\VioletIslandDesktop", out first))
         {
-            if (!first) return;
+            if (!first) return 0;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new Island());
         }
+        return 0;
     }
 }
 internal sealed class Island : Form
@@ -70,12 +72,14 @@ internal sealed class Island : Form
     private int battery = -1;
     private bool plugged;
     private IslandMenu popup;
+    private VioletOS.Desktop workspace;
+    private AppearanceSettings appearance = AppearanceSettings.Load();
     private System.Drawing.Icon ownedIcon;
     private bool shuttingDown;
 
     public Island()
     {
-        Text = "Island";
+        Text = "upyay";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -92,7 +96,7 @@ internal sealed class Island : Form
         }
         if(ownedIcon != null) Icon = ownedIcon;
         tray.Icon = ownedIcon ?? SystemIcons.Application;
-        tray.Text = "Island";
+        tray.Text = "upyay";
         tray.Visible = true;
         tray.MouseUp += delegate(object s, MouseEventArgs e) {
             if(e.Button==MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
@@ -117,6 +121,7 @@ internal sealed class Island : Form
         KeyDown += delegate(object s, KeyEventArgs e) {
             if(e.KeyCode==Keys.Escape && expanded) Toggle();
         };
+        ApplyAppearance(appearance);
         LayoutFrame();
         ReadStats();
         timer.Interval = 16;
@@ -133,13 +138,12 @@ internal sealed class Island : Form
             manuallyHidden = false; hoverUntil = clock.ElapsedMilliseconds + 1200; Toggle();
         });
         popup.Add("Auto-hide at top edge", edgeHide, delegate {
-            edgeHide = !edgeHide; manuallyHidden = false;
+            edgeHide = !edgeHide; appearance.AutoHide=edgeHide; if(!appearance.Save()) MessageBox.Show("Could not save your panel preferences."); manuallyHidden = false;
             hoverUntil = clock.ElapsedMilliseconds + 800;
         });
         popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; });
-        popup.Add("Enable native taskbar",false,delegate { NativeTaskbar("enable"); });
-        popup.Add("Restore native taskbar",false,delegate { NativeTaskbar("disable"); });
-        popup.Add("Native taskbar status",false,delegate { NativeTaskbar("status"); });
+        popup.Add("Workspace", false, ShowWorkspace);
+        popup.Add("Taskbar & appearance", false, ShowAppearance);
         popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
@@ -150,35 +154,37 @@ internal sealed class Island : Form
         popup.FormClosed += delegate { popup = null; hoverUntil = Math.Max(hoverUntil,clock.ElapsedMilliseconds+350); };
         popup.OpenAt(anchor);
     }
-    private void NativeTaskbar(string action)
+    private void ShowWorkspace()
     {
-        string exe=System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"TaskbarControl.exe");
-        if(!System.IO.File.Exists(exe)) {
-            MessageBox.Show("Build the native module with Build-Taskbar.cmd first. It is experimental and is not enabled automatically.","Island",MessageBoxButtons.OK,MessageBoxIcon.Information);
-            return;
+        if(workspace == null || workspace.IsDisposed) {
+            workspace = new VioletOS.Desktop(ShowAppearance);
+            workspace.FormClosed += delegate { workspace = null; };
+            workspace.Show();
         }
-        if(action=="enable" && MessageBox.Show("Apply the experimental style to the real Windows Explorer taskbar? Save your work first. You can restore it using the Island menu.","Island",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return;
-        System.Threading.ThreadPool.QueueUserWorkItem(delegate {
-            string result;
-            try {
-                var info=new ProcessStartInfo(exe,action);
-                info.UseShellExecute=false;
-                info.CreateNoWindow=true;
-                info.RedirectStandardOutput=true;
-                info.RedirectStandardError=true;
-                using(var proc=Process.Start(info)) {
-                    var output=proc.StandardOutput.ReadToEndAsync();
-                    var errors=proc.StandardError.ReadToEndAsync();
-                    if(proc.WaitForExit(30000)) result=(output.Result+"\n"+errors.Result).Trim();
-                    else result="The native operation is still pending. Do not start another enable operation; check status from PowerShell.";
-                }
-            } catch(Exception ex) {result=ex.Message;}
-            try {
-                if(!IsDisposed && IsHandleCreated) BeginInvoke((Action)delegate {
-                    MessageBox.Show(string.IsNullOrWhiteSpace(result)?"Native operation completed.":result,"Island taskbar",MessageBoxButtons.OK,MessageBoxIcon.Information);
-                });
-            } catch(InvalidOperationException){}
-        });
+        if(workspace.WindowState == FormWindowState.Minimized) workspace.WindowState = FormWindowState.Normal;
+        workspace.Activate();
+    }
+    private void ShowAppearance()
+    {
+        using(var dialog = new AppearanceDialog(appearance, ApplyAppearance)) dialog.ShowDialog();
+    }
+    private int IslandCenter(Rectangle screen)
+    {
+        int half=(int)Math.Round(LogicalWidth*scale/2);
+        int margin=(int)Math.Round(16*scale);
+        return appearance.Alignment == 0 ? screen.Left+half+margin :
+               appearance.Alignment == 2 ? screen.Right-half-margin : screen.Left+screen.Width/2;
+    }
+    private void ApplyAppearance(AppearanceSettings value)
+    {
+        appearance=value;
+        Opacity=value.Opacity/100.0;
+        edgeHide=value.AutoHide;
+        manuallyHidden=false;
+        hoverUntil=clock.ElapsedMilliseconds+1600;
+        Region old=Region; Region=null; if(old!=null) old.Dispose();
+        LayoutFrame();
+        Invalidate();
     }
     internal static double Smooth(double t)
     {
@@ -239,7 +245,7 @@ internal sealed class Island : Form
         Rectangle screen = Screen.PrimaryScreen.Bounds;
         Point p = System.Windows.Forms.Cursor.Position;
         int half = (int)(LogicalWidth*scale/2);
-        int center = screen.Left+screen.Width/2;
+        int center = IslandCenter(screen);
         bool overX = Math.Abs(p.X-center)<=half+8;
         bool atEdge = overX && p.Y>=screen.Top && p.Y<=screen.Top+Math.Max(3,(int)(4*scale));
         bool overIsland = reveal>0.05 && overX && p.Y>=screen.Top &&
@@ -276,11 +282,11 @@ internal sealed class Island : Form
         int w=(int)Math.Round(LogicalWidth*scale);
         int h=(int)Math.Round((MiniHeight+(ExpandedHeight-MiniHeight)*growth)*scale);
         int y=screen.Top+(int)Math.Round((8*scale)*reveal-(h+3)*(1-reveal));
-        Rectangle next=new Rectangle(screen.Left+(screen.Width-w)/2,y,w,h);
+        Rectangle next=new Rectangle(IslandCenter(screen)-w/2,y,w,h);
         bool resized=Width!=w || Height!=h;
         if(Bounds!=next) Bounds=next;
         if(resized || Region==null) {
-            using(var path=Round(new RectangleF(0,0,w,h),23*scale)) {
+            using(var path=Round(new RectangleF(0,0,w,h),appearance.Radius*scale)) {
                 Region previous=Region; Region=new Region(path); if(previous!=null) previous.Dispose();
             }
         }
@@ -414,9 +420,9 @@ internal sealed class Island : Form
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         float h=Height/scale;
-        using(var p=Round(new RectangleF(.6f,.6f,LogicalWidth-1.2f,h-1.2f),23f))
-        using(var b=new LinearGradientBrush(new RectangleF(0,0,LogicalWidth,h),Color.FromArgb(19,19,19),Color.FromArgb(7,7,7),35f))
-        using(var pen=new Pen(Color.FromArgb(63,63,63),1)) { g.FillPath(b,p); g.DrawPath(pen,p); }
+        using(var p=Round(new RectangleF(.6f,.6f,LogicalWidth-1.2f,h-1.2f),appearance.Radius))
+        using(var b=new LinearGradientBrush(new RectangleF(0,0,LogicalWidth,h),appearance.Background,ControlPaint.Dark(appearance.Background,0.2f),35f))
+        using(var pen=new Pen(appearance.Border,1)) { g.FillPath(b,p); g.DrawPath(pen,p); }
         Moon(g,15,16);
         Divider(g,49);
         TextAt(g,DateTime.Now.ToString("HH:mm"),main,White,61,10);
@@ -433,7 +439,7 @@ internal sealed class Island : Form
             g.DrawLines(p,new PointF[]{new PointF(323,27-dy),new PointF(328,27+dy),new PointF(333,27-dy)});
         }
         if(growth>0.02) {
-            using(var clip=Round(new RectangleF(0,0,LogicalWidth,h),23f)) g.SetClip(clip,CombineMode.Intersect);
+            using(var clip=Round(new RectangleF(0,0,LogicalWidth,h),appearance.Radius)) g.SetClip(clip,CombineMode.Intersect);
             using(var p=new Pen(Color.FromArgb(49,49,49))) g.DrawLine(p,18,54,330,54);
             Meter(g,"RAM",ramUsed.ToString("0.0",CultureInfo.InvariantCulture)+" / "+ramTotal.ToString("0.0",CultureInfo.InvariantCulture)+" GB",ramTotal>0?ramUsed/ramTotal:0,21,70);
             Meter(g,"CPU",Math.Round(cpu).ToString()+"%",cpu/100,190,70);
@@ -446,6 +452,7 @@ internal sealed class Island : Form
             shuttingDown=true;
             timer.Stop(); timer.Dispose();
             if(popup!=null) { popup.Close(); popup=null; }
+            if(workspace!=null && !workspace.IsDisposed) workspace.Close();
             tray.Visible=false; tray.Dispose(); tips.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();
             if(ownedIcon!=null) ownedIcon.Dispose();

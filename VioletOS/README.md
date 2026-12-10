@@ -4,9 +4,7 @@ A standalone x64 Windows workspace prototype, not an operating system or Explore
 The installed Windows shell, services, kernel, drivers and security settings are unchanged.
 
 ## Start
-Open GitHub Actions → VioletOS preview build → successful run → Artifacts → violetos-preview-windows-x64.
-Extract the ZIP and open VioletOS.exe. No C++ toolchain, external runtime packages or admin rights.
-Windows 11 with its built-in .NET Framework is the target.
+Run the unified upyay.exe, right-click the top panel or tray icon, and select Workspace.
 
 - Home / Focus / Play / System: four shortcut layouts, not independent Windows virtual desktops.
 - Ctrl+1..4: change shortcut workspace.

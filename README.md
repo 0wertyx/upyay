@@ -1,34 +1,25 @@
-# Island
+# upyay
 
-A compact monochrome desktop island for Windows. Native C# / WinForms; no Electron, web runtime, telemetry, or administrator permissions.
+A lightweight Windows 11 x64 customization application using native C# / WinForms.
+One executable, with no external runtime downloads, telemetry or administrator permissions.
 
-- Slides completely above the primary screen when idle; move the pointer to the top-center edge to reveal it.
-- Click to smoothly expand CPU and memory meters plus volume, mute, previous/next track and play/pause controls. Standard Windows multimedia keys work with compatible players.
-- Right-click for the custom monochrome menu, with options to disable auto-hide, toggle always-on-top, and exit.
-- The outline crescent is also the executable and system tray icon.
-- Automatic hiding in fullscreen apps is best-effort. Left-click the tray icon to reveal the island manually.
+## Download
 
-## Experimental native taskbar (Windows 11 x64)
+Open [GitHub Actions](https://github.com/0wertyx/upyay/actions), select a successful **upyay Windows build**, and download the **upyay-windows-x64** artifact. Extract the archive and run `upyay.exe`.
 
-The autonomous taskbar engine uses Microsoft's XAML Diagnostics API with a dedicated, fixed-COM-class module loaded only into the current user's verified Windows Explorer shell. It requires no Windhawk, overlay dock, Explorer binary changes, registry persistence, or elevated launch. This is an experimental debugging API, not a documented Windows taskbar theming contract. The specific 26H2 build 26300.10075 has not been tested here.
+## Features
 
-- Install the **Desktop development with C++** Visual Studio workload and a Windows SDK containing C++/WinRT headers, if not already installed.
-- Run `Build-Taskbar.cmd` once. It produces `TaskbarTap.dll` and `TaskbarControl.exe`.
-- Save your work. Run `TaskbarControl.exe enable` from PowerShell (with `.` prefix for a local executable), or use **Enable native taskbar** in the Island menu. Nothing is applied on startup.
-- The first style changes the actual taskbar's background, border, rounded corners, app-button corners, and running indicator where supported. It keeps Start, system tray, pinned applications, thumbnails, and window grouping.
-- Use `TaskbarControl.exe status` to inspect connection and apply state.
-- Use `TaskbarControl.exe disable` (or **Restore native taskbar**) to restore saved properties. The diagnostic session itself can remain resident until Explorer exits; the style is not persistent across Explorer restarts. If restoration cannot be confirmed, manually restart Explorer from Task Manager after saving your work. Do not repeat a failed connection in a loop. Close or disable other XAML diagnostic tools first.
+- The top island reveals when the pointer reaches its configured top-screen position. Click to expand CPU/RAM meters and multimedia controls.
+- Right-click the panel or tray icon to open its menu.
+- Choose **Workspace** to open VioletOS shortcuts, search, system controls and the window tiler. Closing the workspace leaves upyay running in the tray.
+- Choose **Taskbar & appearance** to toggle automatic hiding of the real Windows taskbar and open Windows personalization settings for its alignment, icons, color and transparency.
+- In the same dialog, customize the upyay top panel's position, opacity, corner radius, background, border and automatic hiding. Save applies these settings and stores them in `%LOCALAPPDATA%\upyay\appearance.txt`.
+- **Reset panel** restores panel defaults after Save & apply. Windows taskbar changes stay under Windows control and can be reverted via the same toggle or Settings.
+- Exit via the tray menu.
 
-No arbitrary process target, remote code download, generic DLL path argument, or privilege change is supported. Only the real Explorer taskbar is a target. The first connection and compatibility with the target Windows build need to be verified on Windows.
+## Build locally
 
-Microsoft API: [InitializeXamlDiagnosticsEx](https://learn.microsoft.com/windows/win32/api/xamlom/nf-xamlom-initializexamldiagnosticsex).
+Run `Start-Island.cmd` to compile the entire application with the Windows x64 .NET Framework compiler.
+The GitHub workflow builds the same executable and runs the existing tiling geometry self-test.
 
-## GitHub Actions build
-
-The standalone Island GUI is compiled by the **Windows Island build** workflow on pushes to main. Open the repository's Actions tab, choose the workflow and a successful run, then download the `upyay-island-windows-x64` artifact. Extract it and start `VioletIsland.exe` directly; no Visual Studio compiler is needed on the target machine. The experimental Explorer module is not part of this artifact.
-
-## Run
-
-Download or clone the repo, then open `Start-Island.cmd` to compile and run using Windows' built-in .NET Framework compiler. Close the previous Island instance before rebuilding. No admin permissions are needed.
-
-The prototype targets Windows 10/11 on the primary display. Actual memory usage and behavior need verification on the target PC.
+The historical experimental native module is not loaded, compiled, or shipped by the unified app. It is not required for supported customization. Windows taskbar color, transparency and alignment use the native Settings pages; upyay does not override the system taskbar's XAML styling. Visual and performance testing on the target Windows build remains necessary.
