@@ -9,17 +9,20 @@ using System.Windows.Forms;
 
 namespace VioletOS {
     static class Program {
-        [STAThread] static int Main(string[] args) {
-            if (args.Length > 0 && args[0] == "--self-test") {
-                Rectangle[] tiles = Native.TileRects(new Rectangle(10, 20, 1000, 620), 3);
-                if(tiles.Length != 3) return 1;
-                Rectangle bounds=new Rectangle(10,20,1000,620);
-                for(int i=0;i<tiles.Length;i++) {
+        internal static int SelfTest() {
+            Rectangle bounds=new Rectangle(10,20,1000,620);
+            for(int count=1;count<=4;count++){
+                Rectangle[] tiles=Native.TileRects(bounds,count);
+                if(tiles.Length!=count) return 1;
+                for(int i=0;i<tiles.Length;i++){
                     if(!bounds.Contains(tiles[i])||tiles[i].Width<=0||tiles[i].Height<=0) return 2;
                     for(int j=0;j<i;j++) if(tiles[i].IntersectsWith(tiles[j])) return 3;
                 }
-                return 0;
             }
+            return 0;
+        }
+        [STAThread] static int Main(string[] args) {
+            if (args.Length > 0 && args[0] == "--self-test") return SelfTest();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (var mutex = new System.Threading.Mutex(false, @"Local\VioletOSPreview")) {
@@ -106,8 +109,10 @@ namespace VioletOS {
         readonly Font glyph=new Font("Consolas",14,FontStyle.Bold);
 
         sealed class Hit { internal Rectangle Rect; internal Action Click; internal Hit(Rectangle r,Action a){Rect=r;Click=a;} }
-        internal Desktop() {
-            Text="VioletOS · Workspace preview"; BackColor=Ink; ForeColor=White;
+        readonly Action showAppearance;
+        internal Desktop(Action showAppearance = null) {
+            this.showAppearance=showAppearance;
+            Text="upyay · Workspace"; BackColor=Ink; ForeColor=White;
             StartPosition=FormStartPosition.CenterScreen; Size=new Size(1200,780); MinimumSize=new Size(820,620);
             WindowState=FormWindowState.Maximized; FormBorderStyle=FormBorderStyle.Sizable;
             DoubleBuffered=true; KeyPreview=true; AutoScaleMode=AutoScaleMode.Dpi;
@@ -162,6 +167,7 @@ namespace VioletOS {
             Txt(g,item.Sub,small,Muted,compact?new Rectangle(r.X+58,r.Y+36,r.Width-66,22):new Rectangle(r.X+14,r.Y+91,r.Width-28,23));hits.Add(new Hit(r,delegate{Launch(item.Target);}));
         }
         void Launch(string target){
+            if(target=="ms-settings:taskbar" && showAppearance!=null) { showAppearance(); return; }
             try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});status="Opened "+target;}
             catch(Exception ex){status=ex.Message;}
             Invalidate();
