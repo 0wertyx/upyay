@@ -59,69 +59,100 @@ internal static class WindowsTaskbar {
     }
 }
 
-internal sealed class AppearanceDialog : Form {
-    private readonly Color ink=Color.FromArgb(15,15,17), card=Color.FromArgb(30,30,33);
-    private readonly ComboBox alignment=new ComboBox();
-    private readonly NumericUpDown radius=new NumericUpDown(), opacity=new NumericUpDown();
-    private readonly CheckBox hide=new CheckBox();
-    private readonly Label status=new Label();
-    private readonly Button background=new Button(),border=new Button();
-    private readonly Action<AppearanceSettings> apply;
-    private Color bg,line;
-    internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply) {
+internal sealed class AppearanceDialog : PillWindow {
+    readonly Action<AppearanceSettings> apply;
+    readonly PillButton[] positions=new PillButton[3];
+    readonly Label state,hz;
+    readonly PillButton topHide,taskbarHide,radiusValue,opacityValue;
+    readonly TextBox backgroundHex,borderHex;
+    int position,radius,opacity;
+    bool hide;
+    internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply):base("upyay · Control center",new Size(570,620)) {
         this.apply=apply;
-        Text="upyay · Taskbar & appearance"; StartPosition=FormStartPosition.CenterScreen;
-        AutoScaleMode=AutoScaleMode.Dpi; ClientSize=new Size(500,554);
-        FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false; MinimizeBox=false;
-        BackColor=ink; ForeColor=Color.White; Font=new Font("Segoe UI",10);
-        var title=Caption("WINDOWS TASKBAR",16,18,468,29); title.Font=new Font(Font,FontStyle.Bold);
-        AddButton("Toggle automatic hiding",16,53,468,40,ToggleTaskbar);
-        AddButton("Taskbar alignment, icons and behaviors",16,102,468,40,delegate{Open("ms-settings:taskbar");});
-        AddButton("Windows taskbar color and transparency",16,151,468,40,delegate{Open("ms-settings:colors");});
-        status.SetBounds(16,202,468,40); status.ForeColor=Color.Silver; Controls.Add(status); RefreshStatus();
-        var section=Caption("UPYAY TOP PANEL",16,252,468,29); section.Font=new Font(Font,FontStyle.Bold);
-        Caption("Position",16,289,150,28);
-        alignment.DropDownStyle=ComboBoxStyle.DropDownList; alignment.Items.AddRange(new object[]{"Left","Center","Right"});
-        Place(alignment,174,289,310,28);
-        Caption("Corner radius",16,326,150,28); radius.Minimum=4; radius.Maximum=26; Place(radius,174,326,100,28);
-        Caption("Opacity (%)",290,326,97,28); opacity.Minimum=55; opacity.Maximum=100; Place(opacity,388,326,96,28);
-        Style(background,"Background color",16,365,228,37); Style(border,"Border color",256,365,228,37);
-        background.Click+=delegate { ChooseColor(true); }; border.Click+=delegate { ChooseColor(false); };
-        hide.Text="Automatically hide top panel"; Place(hide,16,413,468,31);
-        AddButton("Reset panel",16,465,170,41,delegate{Fill(new AppearanceSettings());});
-        AddButton("Save & apply",196,465,288,41,Save);
-        Caption("System changes use Windows settings; panel styles are saved locally.",16,516,468,30);
+        Header("Control center",570);
+        hz=LabelAt("",20,61,530,24,true);
+        LabelAt("UPYAY TOP PANEL",20,94,530,25,true);
+        LabelAt("Position",20,126,120,35);
+        string[] labels={"Left","Center","Right"};
+        for(int i=0;i<3;i++){int index=i;positions[i]=Pill(labels[i],148+i*136,126,130,35,delegate{position=index;RefreshPanel();});}
+        LabelAt("Corner radius",20,174,120,34);
+        Pill("−",148,174,51,34,delegate{radius=Math.Max(4,radius-1);RefreshPanel();});
+        radiusValue=Pill("",205,174,80,34,delegate{},true);radiusValue.TabStop=false;radiusValue.Enabled=false;
+        Pill("+",291,174,51,34,delegate{radius=Math.Min(26,radius+1);RefreshPanel();});
+        LabelAt("Opacity",20,218,120,34);
+        Pill("−",148,218,51,34,delegate{opacity=Math.Max(55,opacity-5);RefreshPanel();});
+        opacityValue=Pill("",205,218,80,34,delegate{},true);opacityValue.TabStop=false;opacityValue.Enabled=false;
+        Pill("+",291,218,51,34,delegate{opacity=Math.Min(100,opacity+5);RefreshPanel();});
+        topHide=Pill("",364,174,186,78,delegate{hide=!hide;RefreshPanel();});
+        LabelAt("Background",20,266,120,34);
+        backgroundHex=HexField(148,266);
+        AddSwatch(backgroundHex,264,266,Color.FromArgb(8,8,8));
+        AddSwatch(backgroundHex,311,266,Color.FromArgb(27,27,30));
+        AddSwatch(backgroundHex,358,266,Color.FromArgb(30,20,45));
+        AddSwatch(backgroundHex,405,266,Color.FromArgb(18,34,42));
+        LabelAt("Border",20,310,120,34);
+        borderHex=HexField(148,310);
+        AddSwatch(borderHex,264,310,Color.FromArgb(63,63,63));
+        AddSwatch(borderHex,311,310,Color.FromArgb(220,220,224));
+        AddSwatch(borderHex,358,310,Color.FromArgb(156,119,255));
+        AddSwatch(borderHex,405,310,Color.FromArgb(92,166,183));
+        LabelAt("WINDOWS TASKBAR",20,359,530,25,true);
+        taskbarHide=Pill("Automatic hiding",20,391,530,41,ToggleTaskbar);
+        Pill("Alignment & icons  ↗",20,441,255,41,delegate{Open("ms-settings:taskbar");});
+        Pill("Color & transparency  ↗",285,441,265,41,delegate{Open("ms-settings:colors");});
+        LabelAt("↗ opens the native Windows Settings page.",20,487,530,24,true);
+        state=LabelAt("",20,518,530,30,true);
+        Pill("Reset panel",20,565,170,40,delegate{Fill(new AppearanceSettings());state.Text="Defaults selected; apply to save.";});
+        Pill("Save & apply",200,565,350,40,Save,true);
         Fill(settings);
-        Activated+=delegate { RefreshStatus(); };
+        RefreshStatus(); Activated+=delegate{RefreshStatus();};
     }
-    private Label Caption(string text,int x,int y,int w,int h) { var label=new Label{Text=text,TextAlign=ContentAlignment.MiddleLeft}; label.SetBounds(x,y,w,h); Controls.Add(label); return label; }
-    private void Place(Control c,int x,int y,int w,int h) { c.SetBounds(x,y,w,h); c.ForeColor=Color.White; c.BackColor=card; Controls.Add(c); }
-    private void Style(Button b,string text,int x,int y,int w,int h) { b.Text=text; b.FlatStyle=FlatStyle.Flat; b.FlatAppearance.BorderColor=Color.DimGray; b.UseVisualStyleBackColor=false; Place(b,x,y,w,h); }
-    private void AddButton(string text,int x,int y,int w,int h,Action action) { var b=new Button(); Style(b,text,x,y,w,h); b.Click+=delegate{action();}; }
+    private TextBox HexField(int x,int y) {
+        var container=new Panel{BackColor=PillButton.Surface};
+        container.SetBounds(x,y,108,34);
+        using(var path=Island.Round(new RectangleF(0,0,108,34),17))container.Region=new Region(path);
+        Controls.Add(container);
+        var field=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,CharacterCasing=CharacterCasing.Upper};
+        field.SetBounds(8,8,92,22);container.Controls.Add(field);return field;
+    }
+    private void AddSwatch(TextBox target,int x,int y,Color color) {
+        var p=Pill("",x,y,40,34,delegate{target.Text=Hex(color);});
+        p.FillColor=color;p.AccessibleName="Color "+Hex(color);
+    }
+    private static string Hex(Color c){return String.Format("#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}
+    private static bool ParseHex(string s,out Color color) {
+        int n;color=Color.Black;
+        if(s.Length!=7||s[0]!='#'||!Int32.TryParse(s.Substring(1),NumberStyles.HexNumber,CultureInfo.InvariantCulture,out n))return false;
+        color=Color.FromArgb(255,(n>>16)&255,(n>>8)&255,n&255);return true;
+    }
     private void Fill(AppearanceSettings s) {
-        alignment.SelectedIndex=s.Alignment; radius.Value=s.Radius; opacity.Value=s.Opacity; hide.Checked=s.AutoHide; bg=s.Background; line=s.Border; ShowColors();
+        position=s.Alignment;radius=s.Radius;opacity=s.Opacity;hide=s.AutoHide;backgroundHex.Text=Hex(s.Background);borderHex.Text=Hex(s.Border);RefreshPanel();
     }
-    private void ShowColors() { background.BackColor=bg; border.BackColor=line; background.ForeColor=bg.GetBrightness()>0.5?Color.Black:Color.White; border.ForeColor=line.GetBrightness()>0.5?Color.Black:Color.White; }
-    private void ChooseColor(bool isBackground) {
-        using(var dialog=new ColorDialog{Color=isBackground?bg:line,FullOpen=true}) {
-            if(dialog.ShowDialog(this)!=DialogResult.OK) return;
-            Color color=dialog.Color;
-            if(isBackground && color.GetBrightness()>0.45f) { MessageBox.Show(this,"Choose a darker background so white panel labels remain readable."); return; }
-            if(isBackground) bg=color; else line=color; ShowColors();
-        }
+    private void RefreshPanel(){
+        for(int i=0;i<3;i++)positions[i].Selected=i==position;
+        radiusValue.Text=radius+" px";opacityValue.Text=opacity+"%";
+        topHide.Text="Panel auto-hide: "+(hide?"ON":"OFF");topHide.Selected=hide;
     }
     private void Save() {
-        var settings=new AppearanceSettings{Alignment=alignment.SelectedIndex,Radius=(int)radius.Value,Opacity=(int)opacity.Value,AutoHide=hide.Checked,Background=bg,Border=line};
-        if(!settings.Save()) { MessageBox.Show(this,"Unable to save settings to LocalAppData."); return; }
-        apply(settings); Close();
+        Color bg,line;
+        if(!ParseHex(backgroundHex.Text,out bg)||!ParseHex(borderHex.Text,out line)){state.Text="Use a color in #RRGGBB format.";return;}
+        if(bg.GetBrightness()>0.45f){state.Text="Choose a darker background for readable white labels.";return;}
+        var settings=new AppearanceSettings{Alignment=position,Radius=radius,Opacity=opacity,AutoHide=hide,Background=bg,Border=line};
+        if(!settings.Save()){state.Text="Unable to save settings to LocalAppData.";return;}
+        apply(settings);state.Text="Saved and applied.";
     }
-    private void RefreshStatus() { bool? hidden=WindowsTaskbar.IsHidden(); status.Text=hidden.HasValue?"Automatic hiding: "+(hidden.Value?"ON":"OFF"):"Windows taskbar unavailable."; }
+    private void RefreshStatus() {
+        bool? hidden=WindowsTaskbar.IsHidden();
+        taskbarHide.Text=hidden.HasValue?"Windows taskbar auto-hide: "+(hidden.Value?"ON":"OFF"):"Windows taskbar unavailable";
+        taskbarHide.Selected=hidden==true;taskbarHide.Enabled=hidden.HasValue;
+        int refresh=DisplayCadence.RefreshRate(Screen.PrimaryScreen);
+        hz.Text=String.Format("Display  ·  {0} Hz   /   animation target {0} FPS",refresh);
+    }
     private void ToggleTaskbar() {
         bool? before=WindowsTaskbar.IsHidden();
-        if(!before.HasValue || !WindowsTaskbar.SetAutoHide(!before.Value)) {
-            MessageBox.Show(this,"Windows did not confirm the requested state. Use Taskbar settings.");
-        }
+        if(!before.HasValue || !WindowsTaskbar.SetAutoHide(!before.Value))state.Text="Windows did not confirm the requested state.";
+        else state.Text="Windows taskbar updated.";
         RefreshStatus();
     }
-    private void Open(string uri) { try { Process.Start(new ProcessStartInfo(uri){UseShellExecute=true}); } catch(Exception ex) { MessageBox.Show(this,ex.Message); } }
+    private void Open(string uri){try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}catch(Exception ex){state.Text=ex.Message;}}
 }

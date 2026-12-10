@@ -47,6 +47,8 @@ internal sealed class Island : Form
     [DllImport("user32.dll", CharSet=CharSet.Auto)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int maxCount);
 
     private readonly Timer timer = new Timer();
+    private readonly FramePump frames;
+    private int refreshRate=60;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly NotifyIcon tray = new NotifyIcon();
     private readonly Font main = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -59,7 +61,6 @@ internal sealed class Island : Form
     private const int LogicalWidth = 348, MiniHeight = 54, ExpandedHeight = 205;
     private static readonly byte[] MediaKeys = { 0xAE, 0xAD, 0xAF, 0xB1, 0xB3, 0xB0 };
     private static readonly string[] ActionNames = { "Volume down", "Mute / unmute", "Volume up", "Previous track", "Play / pause", "Next track" };
-    private readonly ToolTip tips = new ToolTip();
     private int hoveredAction = -1;
     private readonly double[] buttonGlow = new double[6];
     private readonly Tween slide = new Tween(1);
@@ -98,21 +99,23 @@ internal sealed class Island : Form
         tray.Icon = ownedIcon ?? SystemIcons.Application;
         tray.Text = "upyay";
         tray.Visible = true;
+        frames=new FramePump(this,TickFrame);
+        refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen);
         tray.MouseUp += delegate(object s, MouseEventArgs e) {
             if(e.Button==MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
             else if(e.Button==MouseButtons.Left) {
                 manuallyHidden = false;
                 hoverUntil = clock.ElapsedMilliseconds + 1800;
                 TickFrame();
+                ShowAppearance();
             }
         };
-        tips.InitialDelay=350; tips.ReshowDelay=150; tips.AutoPopDelay=3500;
-        MouseMove += delegate(object s, MouseEventArgs e) { SetHovered(HitAction(e.Location)); };
-        MouseLeave += delegate { SetHovered(-1); };
+        MouseMove += delegate(object s, MouseEventArgs e) { SetHovered(HitAction(e.Location)); if(!frames.Running) TickFrame(); };
+        MouseLeave += delegate { SetHovered(-1); if(!frames.Running) TickFrame(); };
         MouseUp += delegate(object s, MouseEventArgs e) {
             if(e.Button == MouseButtons.Left) {
                 int action=HitAction(e.Location);
-                if(action>=0) InvokeMedia(action); else Toggle();
+                if(action>=0) InvokeMedia(action); else if(e.X<49*scale && e.Y<54*scale) ShowAppearance(); else Toggle();
             }
             else if(e.Button == MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
         };
@@ -124,26 +127,26 @@ internal sealed class Island : Form
         ApplyAppearance(appearance);
         LayoutFrame();
         ReadStats();
-        timer.Interval = 16;
+        timer.Interval = 60;
         timer.Tick += delegate { TickFrame(); };
         timer.Start();
     }
     protected override bool ShowWithoutActivation { get { return true; } }
-    private void Toggle() { expanded = !expanded; hoverUntil = clock.ElapsedMilliseconds + 500; }
+    private void Toggle() { expanded = !expanded; hoverUntil = clock.ElapsedMilliseconds + 500; if(!frames.Running) TickFrame(); }
     private void ShowMenu(Point anchor)
     {
         if(popup != null) { popup.Close(); return; }
         popup = new IslandMenu(scale, ownedIcon);
+        popup.Add("Control center", false, ShowAppearance);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
             manuallyHidden = false; hoverUntil = clock.ElapsedMilliseconds + 1200; Toggle();
         });
         popup.Add("Auto-hide at top edge", edgeHide, delegate {
-            edgeHide = !edgeHide; appearance.AutoHide=edgeHide; if(!appearance.Save()) MessageBox.Show("Could not save your panel preferences."); manuallyHidden = false;
+            edgeHide = !edgeHide; appearance.AutoHide=edgeHide; if(!appearance.Save()) PillNotice.Show("Settings","Could not save your panel preferences."); manuallyHidden = false;
             hoverUntil = clock.ElapsedMilliseconds + 800;
         });
         popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; });
         popup.Add("Workspace", false, ShowWorkspace);
-        popup.Add("Taskbar & appearance", false, ShowAppearance);
         popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
@@ -164,9 +167,13 @@ internal sealed class Island : Form
         if(workspace.WindowState == FormWindowState.Minimized) workspace.WindowState = FormWindowState.Normal;
         workspace.Activate();
     }
+    private bool settingsOpen;
     private void ShowAppearance()
     {
-        using(var dialog = new AppearanceDialog(appearance, ApplyAppearance)) dialog.ShowDialog();
+        if(settingsOpen) return;
+        settingsOpen=true;
+        try { using(var dialog = new AppearanceDialog(appearance, ApplyAppearance)) dialog.ShowDialog(); }
+        finally { settingsOpen=false; }
     }
     private int IslandCenter(Rectangle screen)
     {
@@ -222,7 +229,6 @@ internal sealed class Island : Form
     {
         if(index==hoveredAction) return;
         hoveredAction=index;
-        tips.SetToolTip(this,index>=0?ActionNames[index]:null);
         if(Visible) Invalidate();
     }
     private void InvokeMedia(int index)
@@ -240,7 +246,7 @@ internal sealed class Island : Form
         long now = clock.ElapsedMilliseconds;
         double dt = Math.Max(1,Math.Min(100,now-lastFrame));
         lastFrame = now;
-        if(now-lastSample>=1000) { ReadStats(); lastSample=now; if(Visible) Invalidate(); }
+        if(now-lastSample>=1000) { ReadStats(); refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
         if(now-lastFullscreenCheck>=150) { fullscreen=fullscreenHide && IsFullscreen(); lastFullscreenCheck=now; }
         Rectangle screen = Screen.PrimaryScreen.Bounds;
         Point p = System.Windows.Forms.Cursor.Position;
@@ -266,15 +272,18 @@ internal sealed class Island : Form
             if(Math.Abs(goal-buttonGlow[i])<0.01) buttonGlow[i]=goal;
             if(old!=buttonGlow[i]) glowMoving=true;
         }
-        if(moving || reveal>0) LayoutFrame();
+        if(moving) LayoutFrame();
         if(reveal>0 && !Visible) Show();
         if(reveal==0 && Visible) Hide();
         if((growth!=oldG || glowMoving) && Visible) Invalidate();
         // Keep the fast timer running on the very first tick of a tween,
         // even if both values still equal their starting values.
         bool targetPending=reveal!=(show?1:0) || growth!=(expanded?1:0);
-        int interval=(moving || targetPending || glowMoving) ? 16 : (reveal>0 ? 40 : 60);
-        if(timer.Interval!=interval) timer.Interval=interval;
+        if(targetPending || glowMoving) {
+            timer.Stop(); frames.Start(refreshRate);
+        } else {
+            frames.Stop(); if(!timer.Enabled) timer.Start();
+        }
     }
     private void LayoutFrame()
     {
@@ -388,7 +397,7 @@ internal sealed class Island : Form
     {
         RectangleF r=ActionRect(index);
         int shade=22+(int)(buttonGlow[index]*32);
-        FillRound(g,r,12,Color.FromArgb(shade,shade,shade));
+        FillRound(g,r,r.Height/2,Color.FromArgb(shade,shade,shade));
         using(var pen=new Pen(White,1.6f)) {
             pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
             float x=r.X+r.Width/2, y=r.Y+r.Height/2;
@@ -445,15 +454,16 @@ internal sealed class Island : Form
             Meter(g,"CPU",Math.Round(cpu).ToString()+"%",cpu/100,190,70);
             using(var p=new Pen(Color.FromArgb(49,49,49))) g.DrawLine(p,18,132,330,132);
             for(int i=0;i<MediaKeys.Length;i++) DrawAction(g,i);
+            if(growth>0.95 && hoveredAction>=0){string name=ActionNames[hoveredAction];float width=g.MeasureString(name,tiny).Width;TextAt(g,name,tiny,Muted,(LogicalWidth-width)/2,187);}
         }
     }
     protected override void Dispose(bool disposing) {
         if(disposing && !shuttingDown) {
             shuttingDown=true;
-            timer.Stop(); timer.Dispose();
+            timer.Stop(); timer.Dispose(); if(frames!=null) frames.Dispose();
             if(popup!=null) { popup.Close(); popup=null; }
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
-            tray.Visible=false; tray.Dispose(); tips.Dispose();
+            tray.Visible=false; tray.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();
             if(ownedIcon!=null) ownedIcon.Dispose();
         }
@@ -463,7 +473,7 @@ internal sealed class Island : Form
 internal sealed class IslandMenu : Form
 {
     private readonly float scale;
-    private readonly Timer fade = new Timer();
+    private readonly FramePump fade;
     private readonly Stopwatch fadeClock = new Stopwatch();
     private readonly Font itemFont = new Font("Segoe UI",12,FontStyle.Regular,GraphicsUnit.Pixel);
     private int count;
@@ -478,27 +488,19 @@ internal sealed class IslandMenu : Form
         KeyPreview=true; Opacity=0.02;
         KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape) Close(); };
         Deactivate+=delegate { if(!closing) Close(); };
-        fade.Interval=16;
-        fade.Tick+=delegate { Opacity=0.02+0.98*Island.Smooth(fadeClock.ElapsedMilliseconds/220.0); if(Opacity>=1) fade.Stop(); };
+        fade=new FramePump(this,delegate { Opacity=0.02+0.98*Island.Smooth(fadeClock.ElapsedMilliseconds/220.0); if(Opacity>=1) fade.Stop(); });
     }
     private int Px(float n) { return (int)Math.Round(n*scale); }
     public void Add(string label,bool selected,Action action)
     {
-        var b=new Button();
-        b.Text=(selected?"✓   ":"     ")+label;
-        b.Font=itemFont; b.TextAlign=ContentAlignment.MiddleLeft; b.Padding=new Padding(Px(9),0,0,0);
-        b.ForeColor=Color.FromArgb(232,232,232); b.BackColor=Color.FromArgb(15,15,15);
-        b.FlatStyle=FlatStyle.Flat; b.FlatAppearance.BorderSize=0;
-        b.FlatAppearance.MouseOverBackColor=Color.FromArgb(38,38,38);
-        b.FlatAppearance.MouseDownBackColor=Color.FromArgb(55,55,55);
-        b.UseVisualStyleBackColor=false;
-        b.Bounds=new Rectangle(Px(6),Px(6+count*33),Px(218),Px(31));
+        var b=new PillButton { Text=label, Selected=selected, Font=itemFont, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(Px(13),0,Px(8),0) };
+        b.Bounds=new Rectangle(Px(8),Px(8+count*38),Px(244),Px(34));
         b.Click+=delegate { Close(); action(); };
         Controls.Add(b); count++;
     }
     public void OpenAt(Point point)
     {
-        Size=new Size(Px(230),Px(12+count*33));
+        Size=new Size(Px(260),Px(16+count*38));
         var work=Screen.FromPoint(point).WorkingArea;
         Location=new Point(Math.Max(work.Left,Math.Min(point.X,work.Right-Width)),
             Math.Max(work.Top,Math.Min(point.Y+Px(7),work.Bottom-Height)));
@@ -514,7 +516,7 @@ internal sealed class IslandMenu : Form
     }
     protected override void OnFormClosing(FormClosingEventArgs e) { closing=true; base.OnFormClosing(e); }
     protected override void Dispose(bool disposing) {
-        if(disposing){ fade.Stop(); fade.Dispose(); itemFont.Dispose(); }
+        if(disposing){ if(fade!=null) fade.Dispose(); itemFont.Dispose(); }
         base.Dispose(disposing);
     }
 }

@@ -19,6 +19,10 @@ namespace VioletOS {
                     for(int j=0;j<i;j++) if(tiles[i].IntersectsWith(tiles[j])) return 3;
                 }
             }
+            foreach(int rate in new[]{60,120,144,165,240}) {
+                double period=DisplayCadence.PeriodMilliseconds(rate);
+                if(Math.Abs(period*rate-1000)>0.001) return 4;
+            }
             return 0;
         }
         [STAThread] static int Main(string[] args) {
@@ -86,13 +90,16 @@ namespace VioletOS {
 
     sealed class Desktop : Form {
         static readonly Color Ink=Color.FromArgb(12,12,15), Card=Color.FromArgb(22,22,27), Edge=Color.FromArgb(48,46,58), White=Color.FromArgb(234,232,240), Muted=Color.FromArgb(143,141,156), Accent=Color.FromArgb(179,155,248);
-        readonly Timer clock=new Timer(), animation=new Timer();
+        readonly Timer clock=new Timer();
+        readonly FramePump animation;
+        readonly Stopwatch animationClock=new Stopwatch();
+        double lastAnimation;
         readonly List<Hit> hits=new List<Hit>();
         readonly Shortcut[][] desks = {
-            new[]{new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Browser","Default browser","https://www.google.com","W"),new Shortcut("Settings","Windows settings","ms-settings:","S")},
+            new[]{new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Browser","Default browser","https://www.google.com","W"),new Shortcut("Settings","upyay Control center","ms-settings:","S")},
             new[]{new Shortcut("Editor","Notepad","notepad.exe","N"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Calculator","Calculator","calc.exe","C")},
             new[]{new Shortcut("Games","Installed apps","ms-settings:appsfeatures","G"),new Shortcut("Sound","Audio settings","ms-settings:sound","A"),new Shortcut("Display","Display settings","ms-settings:display","D"),new Shortcut("Network","Network settings","ms-settings:network","W")},
-            new[]{new Shortcut("Startup","Startup apps","ms-settings:startupapps","S"),new Shortcut("Storage","Storage settings","ms-settings:storagesense","D"),new Shortcut("Apps","Installed apps","ms-settings:appsfeatures","A"),new Shortcut("Taskbar","Taskbar settings","ms-settings:taskbar","T")}
+            new[]{new Shortcut("Startup","Startup apps","ms-settings:startupapps","S"),new Shortcut("Storage","Storage settings","ms-settings:storagesense","D"),new Shortcut("Apps","Installed apps","ms-settings:appsfeatures","A"),new Shortcut("Taskbar","upyay Control center","ms-settings:taskbar","T")}
         };
         readonly string[] names={"Home","Focus","Play","System"};
         string ram="—",cpu="—",status="Ready", query="";
@@ -119,25 +126,29 @@ namespace VioletOS {
             search=new TextBox { BorderStyle=BorderStyle.None, BackColor=Card, ForeColor=White, Font=normal, Visible=false };
             search.TextChanged += delegate { query=search.Text; Invalidate(); };
             Controls.Add(search);
-            clock.Interval=1000;clock.Tick+=delegate{ram=Native.Ram();cpu=Native.Cpu();Invalidate();};
+            clock.Interval=1000;clock.Tick+=delegate{if(WindowState!=FormWindowState.Minimized){ram=Native.Ram();cpu=Native.Cpu();Invalidate();}};
             ram=Native.Ram();cpu=Native.Cpu();clock.Start();
-            animation.Interval=16; animation.Tick+=delegate {
+            animation=new FramePump(this,delegate {
+                if(WindowState==FormWindowState.Minimized){animation.Stop();return;}
+                double now=animationClock.Elapsed.TotalMilliseconds;
+                double dt=Math.Max(0,Math.Min(100,now-lastAnimation));lastAnimation=now;
                 float target=islandOpen||islandHover?1f:0f;
-                islandAmount+=(target-islandAmount)*0.17f;
+                islandAmount+=(target-islandAmount)*(float)(1-Math.Exp(-dt/86.0));
                 if(Math.Abs(target-islandAmount)<0.01){islandAmount=target;animation.Stop();}
-                Invalidate();
-            };
+                Invalidate(new Rectangle(Math.Max(0,ClientSize.Width/2-210),0,420,102));
+            });
             KeyDown+=delegate(object s,KeyEventArgs e){
-                if(e.KeyCode==Keys.Escape){if(page!=0) SetPage(0);else if(islandOpen){islandOpen=false;animation.Start();}else Close();e.Handled=true;}
+                if(e.KeyCode==Keys.Escape){if(page!=0) SetPage(0);else if(islandOpen){islandOpen=false;StartAnimation();}else Close();e.Handled=true;}
                 if(e.Alt && e.KeyCode==Keys.T){SetPage(3);e.Handled=true;}
-                if(e.Alt && e.KeyCode==Keys.S){SetPage(2);e.Handled=true;}
+                if(e.Alt && e.KeyCode==Keys.S){if(showAppearance!=null)showAppearance();else SetPage(2);e.Handled=true;}
                 if(e.Control && e.KeyCode==Keys.K){SetPage(1);search.Focus();e.Handled=true;}
                 if(e.Control && (int)e.KeyCode>=(int)Keys.D1 && (int)e.KeyCode<=(int)Keys.D4){desk=(int)e.KeyCode-(int)Keys.D1;SetPage(0);e.Handled=true;}
             };
             Resize+=delegate{PlaceSearch();Invalidate();};
         }
+        void StartAnimation(){if(!animation.Running){animationClock.Restart();lastAnimation=0;}animation.Start();}
         protected override void Dispose(bool disposing) {
-            if(disposing){clock.Dispose();animation.Dispose();display.Dispose();heading.Dispose();normal.Dispose();small.Dispose();glyph.Dispose();}
+            if(disposing){clock.Dispose();if(animation!=null)animation.Dispose();display.Dispose();heading.Dispose();normal.Dispose();small.Dispose();glyph.Dispose();}
             base.Dispose(disposing);
         }
         void PlaceSearch(){if(search!=null){search.SetBounds(48,154,Math.Max(100,ClientSize.Width-96),32);}}
@@ -155,8 +166,8 @@ namespace VioletOS {
         }
         void Button(Graphics g,Rectangle r,string title,Action a,bool active=false){
             bool hover=r.Contains(mouse);
-            Fill(g,r,active?Color.FromArgb(49,40,68):hover?Color.FromArgb(38,36,45):Card,11);
-            Outline(g,r,active?Accent:Edge,11);Txt(g,title,small,active?Accent:White,r,ContentAlignment.MiddleCenter);hits.Add(new Hit(r,a));
+            Fill(g,r,active?Color.FromArgb(49,40,68):hover?Color.FromArgb(38,36,45):Card,r.Height/2);
+            Outline(g,r,active?Accent:Edge,r.Height/2);Txt(g,title,small,active?Accent:White,r,ContentAlignment.MiddleCenter);hits.Add(new Hit(r,a));
         }
         void CardShortcut(Graphics g,Rectangle r,Shortcut item){
             Fill(g,r,r.Contains(mouse)?Color.FromArgb(34,31,42):Card,17);Outline(g,r,Edge,17);
@@ -167,13 +178,13 @@ namespace VioletOS {
             Txt(g,item.Sub,small,Muted,compact?new Rectangle(r.X+58,r.Y+36,r.Width-66,22):new Rectangle(r.X+14,r.Y+91,r.Width-28,23));hits.Add(new Hit(r,delegate{Launch(item.Target);}));
         }
         void Launch(string target){
-            if(target=="ms-settings:taskbar" && showAppearance!=null) { showAppearance(); return; }
+            if((target=="ms-settings:taskbar" || target=="ms-settings:") && showAppearance!=null) { showAppearance(); return; }
             try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});status="Opened "+target;}
             catch(Exception ex){status=ex.Message;}
             Invalidate();
         }
-        protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);mouse=e.Location;bool hover= islandBounds.Contains(mouse)|| (mouse.Y<=8&&Math.Abs(mouse.X-ClientSize.Width/2)<180);if(hover!=islandHover){islandHover=hover;animation.Start();}Cursor=hits.Exists(h=>h.Rect.Contains(mouse))?Cursors.Hand:Cursors.Default;Invalidate();}
-        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);mouse=new Point(-100,-100);islandHover=false;animation.Start();Invalidate();}
+        protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);var previous=hits.FindLast(h=>h.Rect.Contains(mouse));mouse=e.Location;bool hover= islandBounds.Contains(mouse)|| (mouse.Y<=8&&Math.Abs(mouse.X-ClientSize.Width/2)<180);if(hover!=islandHover){islandHover=hover;StartAnimation();}var next=hits.FindLast(h=>h.Rect.Contains(mouse));Cursor=next!=null?Cursors.Hand:Cursors.Default;if(previous!=next){if(previous!=null)Invalidate(previous.Rect);if(next!=null)Invalidate(next.Rect);}}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);mouse=new Point(-100,-100);islandHover=false;StartAnimation();Invalidate();}
         protected override void OnMouseClick(MouseEventArgs e){base.OnMouseClick(e);if(e.Button!=MouseButtons.Left)return;for(int i=hits.Count-1;i>=0;i--){if(hits[i].Rect.Contains(e.Location)){hits[i].Click();Invalidate();break;}}}
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);Graphics g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;hits.Clear();
@@ -207,7 +218,7 @@ namespace VioletOS {
             for(int i=0;i<4;i++){int index=i;Button(g,new Rectangle(35+i*62,bottom+8,56,38),(i+1).ToString("00"),delegate{desk=index;SetPage(0);},desk==i&&page==0);}
             int right=w-36;
             Button(g,new Rectangle(right-75,bottom+8,75,38),"Exit",Close);right-=83;
-            Button(g,new Rectangle(right-85,bottom+8,85,38),"System",delegate{SetPage(2);},page==2);right-=93;
+            Button(g,new Rectangle(right-85,bottom+8,85,38),"Settings",delegate{if(showAppearance!=null)showAppearance();else SetPage(2);},page==2);right-=93;
             Button(g,new Rectangle(right-72,bottom+8,72,38),"Tile",delegate{SetPage(3);},page==3);right-=80;
             Button(g,new Rectangle(right-85,bottom+8,85,38),"Search",delegate{SetPage(1);search.Focus();},page==1);
             Txt(g,status,small,Muted,new Rectangle(43,h-100,w-86,22));
@@ -215,31 +226,45 @@ namespace VioletOS {
             islandBounds=new Rectangle((w-iw)/2,0,iw,ih);
             Fill(g,islandBounds,Color.FromArgb(8,8,10),18);Outline(g,islandBounds,Edge,18);
             Txt(g,"◐   "+DateTime.Now.ToString("HH:mm")+"    ·    "+cpu,normal,White,new Rectangle(islandBounds.X+8,2,iw-16,32),ContentAlignment.MiddleCenter);
-            hits.Add(new Hit(new Rectangle(islandBounds.X,0,iw,35),delegate{islandOpen=!islandOpen;animation.Start();}));
-            if(islandAmount>0.82f){Txt(g,"RAM "+ram,small,Muted,new Rectangle(islandBounds.X+10,37,iw-20,22),ContentAlignment.MiddleCenter);Button(g,new Rectangle(islandBounds.X+12,61,iw-24,25),"System settings",delegate{SetPage(2);islandOpen=false;animation.Start();});}
+            hits.Add(new Hit(new Rectangle(islandBounds.X,0,iw,35),delegate{islandOpen=!islandOpen;StartAnimation();}));
+            if(islandAmount>0.82f){Txt(g,"RAM "+ram,small,Muted,new Rectangle(islandBounds.X+10,37,iw-20,22),ContentAlignment.MiddleCenter);Button(g,new Rectangle(islandBounds.X+12,61,iw-24,25),"Control center",delegate{islandOpen=false;StartAnimation();if(showAppearance!=null)showAppearance();else SetPage(2);});}
         }
         void ShowTiler(){
-            using(var dialog=new Form{Text="Arrange open windows",StartPosition=FormStartPosition.CenterParent,Size=new Size(520,410),BackColor=Card,ForeColor=White,MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog})
-            using(var list=new CheckedListBox{Dock=DockStyle.Fill,BackColor=Card,ForeColor=White,CheckOnClick=true,Font=normal})
-            using(var apply=new Button{Text="Arrange selected windows",Dock=DockStyle.Bottom,Height=46,FlatStyle=FlatStyle.Flat,BackColor=Edge,ForeColor=White}){
-                var handles=new List<IntPtr>();
-                int ownId; using(Process own=Process.GetCurrentProcess())ownId=own.Id;
+            using(var dialog=new PillWindow("Arrange windows",new Size(550,490))){
+                dialog.Header("Arrange windows",550);
+                var hint=dialog.LabelAt("Select 1–4 open windows.",20,64,510,30,true);
+                var scroll=new Panel{AutoScroll=true,BackColor=PillButton.Ink};
+                scroll.SetBounds(20,103,510,320);dialog.Controls.Add(scroll);
+                var selected=new List<IntPtr>();int count=0;
+                int ownId;using(Process own=Process.GetCurrentProcess())ownId=own.Id;
                 foreach(Process process in Process.GetProcesses()){
-                    using(process){try{if(process.Id==ownId||process.MainWindowHandle==IntPtr.Zero||String.IsNullOrWhiteSpace(process.MainWindowTitle))continue;handles.Add(process.MainWindowHandle);list.Items.Add(process.MainWindowTitle);}catch{}}
+                    using(process){try{
+                        IntPtr handle=process.MainWindowHandle;string title=process.MainWindowTitle;
+                        if(process.Id==ownId||handle==IntPtr.Zero||String.IsNullOrWhiteSpace(title))continue;
+                        var pill=new PillButton{Text=title,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(8,0,8,0)};
+                        pill.SetBounds(0,count*46,480,40);
+                        pill.Click+=delegate{
+                            if(selected.Contains(handle))selected.Remove(handle);
+                            else if(selected.Count<4)selected.Add(handle);
+                            else{hint.Text="Choose at most four windows.";return;}
+                            pill.Selected=selected.Contains(handle);hint.Text=selected.Count+" selected (1–4)";
+                        };
+                        scroll.Controls.Add(pill);count++;
+                    }catch{}}
                 }
-                apply.Click+=delegate{
-                    int n=list.CheckedIndices.Count;
-                    if(n<1||n>4){MessageBox.Show(dialog,"Select one to four windows.");return;}
-                    Rectangle[] tiles=Native.TileRects(Screen.FromControl(this).WorkingArea,n);
+                if(count==0)hint.Text="No other open application windows.";
+                dialog.Pill("Arrange selected",20,438,510,38,delegate{
+                    if(selected.Count<1){hint.Text="Select at least one window.";return;}
+                    Rectangle[] tiles=Native.TileRects(Screen.FromControl(this).WorkingArea,selected.Count);
                     int moved=0;
-                    for(int i=0;i<n;i++){
-                        IntPtr handle=handles[list.CheckedIndices[i]];if(!Native.IsWindow(handle))continue;
+                    for(int i=0;i<selected.Count;i++){
+                        IntPtr handle=selected[i];if(!Native.IsWindow(handle))continue;
                         if(Native.IsIconic(handle)||Native.IsZoomed(handle))Native.ShowWindowAsync(handle,9);
                         Rectangle r=tiles[i];if(Native.SetWindowPos(handle,IntPtr.Zero,r.X,r.Y,r.Width,r.Height,0x0004|0x0010))moved++;
                     }
-                    status="Arranged "+moved+" of "+n+" windows";dialog.DialogResult=DialogResult.OK;
-                };
-                dialog.Controls.Add(list);dialog.Controls.Add(apply);dialog.ShowDialog(this);
+                    status="Arranged "+moved+" of "+selected.Count+" windows";dialog.DialogResult=DialogResult.OK;
+                },true);
+                dialog.ShowDialog(this);
                 if(dialog.DialogResult==DialogResult.OK)WindowState=FormWindowState.Minimized;
             }
         }
