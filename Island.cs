@@ -44,6 +44,10 @@ internal sealed class Island : Form
     [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
     [DllImport("kernel32.dll")] private static extern bool GetSystemTimes(out FileTime idle, out FileTime kernel, out FileTime user);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    private const int TranslatorHotkey=0x5A12;
+    private bool translatorHotkeyRegistered;
     [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
@@ -89,6 +93,7 @@ internal sealed class Island : Form
     private float PanelRadius {get{return appearance.Glass&&!appearance.NativeAcrylic?MiniHeight/2f:appearance.Radius;}}
     internal AppearanceSettings DockTheme {get{return appearance;}}
     private VioletOS.Desktop workspace;
+    private TranslatorWindow translator;
     private AppearanceSettings appearance = AppearanceSettings.Load();
     private System.Drawing.Icon ownedIcon;
     private bool shuttingDown;
@@ -187,6 +192,7 @@ internal sealed class Island : Form
         popup = new IslandMenu(scale, ownedIcon);
         popup.Add("Control center", false, ShowAppearance);
         popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
+        popup.Add("Translator · Ctrl+Alt+T",false,ShowTranslator);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
             manuallyHidden = false; hoverUntil = clock.ElapsedMilliseconds + 1200; Toggle();
         });
@@ -215,6 +221,19 @@ internal sealed class Island : Form
         }
         if(workspace.WindowState == FormWindowState.Minimized) workspace.WindowState = FormWindowState.Normal;
         workspace.Activate();
+    }
+    internal void ShowTranslator(){OpenTranslator(false);}
+    private void OpenTranslator(bool paste){
+        if(shuttingDown)return;
+        if(translator==null||translator.IsDisposed){
+            translator=new TranslatorWindow();
+            translator.FormClosed+=delegate{translator=null;};
+            translator.Show();
+        }
+        if(translator.WindowState==FormWindowState.Minimized)translator.WindowState=FormWindowState.Normal;
+        if(!translator.Visible)translator.Show();
+        if(paste)translator.PasteClipboard();
+        translator.Activate();
     }
     private bool settingsOpen;
     private void ShowAppearance()
@@ -248,7 +267,8 @@ internal sealed class Island : Form
         finally{applyingGlass=false;}
         Invalidate();
     }
-    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(glassReady&&!applyingGlass)ApplyGlass();}
+    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);translatorHotkeyRegistered=RegisterHotKey(Handle,TranslatorHotkey,0x4003,0x54);if(glassReady&&!applyingGlass)ApplyGlass();}
+    protected override void OnHandleDestroyed(EventArgs e){if(translatorHotkeyRegistered){UnregisterHotKey(Handle,TranslatorHotkey);translatorHotkeyRegistered=false;}base.OnHandleDestroyed(e);}
     protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
     private void SyncGlass(){
         if(glass==null||!glass.Active)return;
@@ -261,6 +281,7 @@ internal sealed class Island : Form
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(Visible)WindowOrder.Raise(this,IntPtr.Zero);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void WndProc(ref Message m){
+        if(m.Msg==0x0312&&m.WParam.ToInt32()==TranslatorHotkey){OpenTranslator(true);m.Result=IntPtr.Zero;return;}
         if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
         base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyGlass();}
     internal Rectangle DockTargetBounds {get{
@@ -547,6 +568,7 @@ internal sealed class Island : Form
             if(popup!=null) { popup.Close(); popup=null; }
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
+            if(translator!=null&&!translator.IsDisposed)translator.Close();
             tray.Visible=false; tray.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();
             if(ownedIcon!=null) ownedIcon.Dispose();

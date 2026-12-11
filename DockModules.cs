@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
-internal enum DockKind { Start, Apps, Sound, Network, Power, Clock }
+internal enum DockKind { Start, Apps, Sound, Network, Power, Clock, Translator }
 
 internal sealed class DockItem {
     internal DockKind Kind;
@@ -22,7 +22,7 @@ internal sealed class DockItem {
     internal int Width {get{return (int)Math.Round(BaseWidth*SizePercent/100.0);}}
     internal int BaseWidth { get { switch(Kind){
         case DockKind.Start:return 60;case DockKind.Apps:return DockAppLayout.Width(AppCount);case DockKind.Sound:return 126;
-        case DockKind.Network:return 76;case DockKind.Power:return 84;default:return 104;
+        case DockKind.Network:return 76;case DockKind.Power:return 84;case DockKind.Translator:return 60;default:return 104;
     } } }
     internal DockItem(DockKind kind){Kind=kind;}
 }
@@ -161,7 +161,7 @@ internal sealed class DockProfile {
 }
 internal sealed class DockManager : IDisposable {
     internal const int Height=54;
-    internal readonly DockItem[] Items={new DockItem(DockKind.Start),new DockItem(DockKind.Apps),new DockItem(DockKind.Sound),new DockItem(DockKind.Network),new DockItem(DockKind.Power),new DockItem(DockKind.Clock)};
+    internal readonly DockItem[] Items={new DockItem(DockKind.Start),new DockItem(DockKind.Apps),new DockItem(DockKind.Sound),new DockItem(DockKind.Network),new DockItem(DockKind.Power),new DockItem(DockKind.Clock),new DockItem(DockKind.Translator)};
     readonly Island host;
     readonly float scale;
     readonly DockProfile profile;
@@ -217,7 +217,7 @@ internal sealed class DockManager : IDisposable {
         }
     }
     internal void ShowSettings(){
-        using(var dialog=new PillWindow("Custom dock",new Size(520,590))){
+        using(var dialog=new PillWindow("Custom dock",new Size(520,634))){
             dialog.Header("Dock · layout & icons",520);
             dialog.LabelAt("Your own bar: drag pills to move or merge them. Layout is independent of the Windows taskbar.",20,64,480,48,true);
             PillButton toggle=null,top=null,bottom=null,indicator=null,iconValue=null;
@@ -242,8 +242,8 @@ internal sealed class DockManager : IDisposable {
             indicator=dialog.Pill("",325,324,175,34,delegate{profile.ShowIndicators=!profile.ShowIndicators;Save();ForegroundChanged();host.Invalidate();refresh();});
             dialog.LabelAt("Individual pill styles",20,371,480,24,true);
             for(int n=0;n<Items.Length;n++){var item=Items[n];dialog.Pill(item.Kind.ToString()+" · style",20+(n%3)*162,400+(n/3)*44,156,38,delegate{EditStyle(item);});}
-            dialog.Pill("Dock color & glass",20,493,480,39,ShowDockAppearance);
-            dialog.LabelAt("Attached pills share the island surface; detached pills use this dock profile.",20,539,480,38,true);
+            dialog.Pill("Dock color & glass",20,537,480,39,ShowDockAppearance);
+            dialog.LabelAt("Attached pills share the island surface; detached pills use this dock profile.",20,583,480,38,true);
             refresh();dialog.ShowDialog();
         }
     }
@@ -500,6 +500,7 @@ internal sealed class DockManager : IDisposable {
         Color white=Color.FromArgb(246,246,248), muted=Color.FromArgb(207,207,212),chip=Color.FromArgb(32,255,255,255);
         switch(item.Kind){
         case DockKind.Start:SystemGlyph.Draw(g,SystemGlyph.Apps,width/2,Height/2,21,21,white);break;
+        case DockKind.Translator:SystemGlyph.Draw(g,SystemGlyph.Characters,width/2,Height/2,23,23,white);break;
         case DockKind.Apps:
             int count=Math.Min(DockAppLayout.Limit,apps.Apps.Count);IntPtr foreground=host.ActiveAppWindow;
             if(count==0)DrawText(g,"No open apps",tiny,muted,new RectangleF(4,0,width-8,Height));
@@ -545,6 +546,7 @@ internal sealed class DockManager : IDisposable {
         case DockKind.Network:Open("ms-settings:network");break;
         case DockKind.Power:Open("ms-settings:powersleep");break;
         case DockKind.Clock:Open("ms-settings:dateandtime");break;
+        case DockKind.Translator:host.ShowTranslator();break;
         }
     }
     private void ShowApps(DockApp selected){

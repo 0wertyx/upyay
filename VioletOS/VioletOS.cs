@@ -81,6 +81,10 @@ namespace VioletOS {
             if(restored.Read(new[]{"dock","bad"})||restored.Serialize()!=profile.Serialize())return 31;
             var monitor=new Rectangle(-1920,0,1920,1080);
             if(DockEdgeLayout.RowStart(monitor,600,8,0)!=-1912||DockEdgeLayout.RowStart(monitor,600,8,1)!=-1260||DockEdgeLayout.RowStart(monitor,600,8,2)!=-608)return 32;
+            if(TranslationService.ParseOllama("{\"message\":{\"content\":\"Привет\"}}")!="Привет")return 33;
+            if(TranslationService.ParseOllama("{\"message\":{\"content\":\"<think>reason</think>Bonjour\"}}")!="Bonjour")return 34;
+            if(TranslationService.ParseOnline("{\"responseStatus\":200,\"responseData\":{\"translatedText\":\"A &amp; B\"}}")!="A & B")return 35;
+            if(new DockItem(DockKind.Translator).Width!=60)return 36;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
