@@ -214,7 +214,7 @@ internal sealed class SettingsPreview : Control {
 
 internal sealed class SettingsCenter : PillWindow {
     readonly Action refresh;
-    internal SettingsCenter(Func<AppearanceSettings> theme,Action editTop,Func<bool> modulesEnabled,Action toggleModules,Action editModules,Action editDock,Func<bool> nativeEnabled,Action toggleNative,Action toggleTop,Action toggleFullscreen,Action editTranslator,Action editTyper,Action checkUpdates):base("upyay · Settings",new Size(520,700)){
+    internal SettingsCenter(Func<AppearanceSettings> theme,Action editTop,Func<bool> modulesEnabled,Action toggleModules,Action editModules,Action editDock,Func<bool> nativeEnabled,Action toggleNative,Action toggleTop,Action toggleFullscreen,Action editTranslator,Action editTyper,Action editWallpaper,Action checkUpdates):base("upyay · Settings",new Size(520,700)){
         ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
         var work=Screen.PrimaryScreen.WorkingArea;Location=new Point(work.Left+12,Math.Max(work.Top+8,work.Top+(work.Height-Height)/2));
         BackColor=theme().Background;var title=LabelAt("upyay  /  Settings",22,13,425,42);title.Font=new Font(Font.FontFamily,18,FontStyle.Bold);
@@ -235,7 +235,8 @@ internal sealed class SettingsCenter : PillWindow {
         PillButton nativeHide=null;nativeHide=Pill("",22,458,476,36,delegate{bool? before=WindowsTaskbar.IsHidden();if(before.HasValue&&!WindowsTaskbar.SetAutoHide(!before.Value))PillNotice.Show("Taskbar","Windows did not confirm the requested state.");RefreshCards();});
         LabelAt("04  /  UTILITIES",22,508,476,24,true);
         Pill("Translator",22,538,224,37,editTranslator);Pill("Live Typer / T9",264,538,234,37,editTyper);
-        Pill("Check for updates",22,584,476,36,checkUpdates);
+        Pill("Live wallpaper preview",22,584,224,36,editWallpaper);
+        Pill("Check for updates",264,584,234,36,checkUpdates);
         LabelAt(ProfileStorage.Portable?"Saved automatically · settings folder beside upyay.exe":"Profile saved in LocalAppData · installation folder is not writable",22,632,476,48,true);
         refresh=delegate{
             native.Text=nativeEnabled()?"Native bottom dock: ON":"Native bottom dock: OFF";native.Selected=nativeEnabled();

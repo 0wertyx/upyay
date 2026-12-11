@@ -355,10 +355,11 @@ internal sealed class Island : Form
     private void ToggleFullscreenPreference(){fullscreenHide=!fullscreenHide;appearance.FullscreenHide=fullscreenHide;fullscreen=false;if(!fullscreenHide){modules.SetFullscreen(false);nativeTaskbar.SetFullscreen(false);}SaveProfile();}
     private void ShowAppearance(){
         if(settingsOpen){settingsCenter.Dismiss();return;}
-        var center=new SettingsCenter(()=>appearance,delegate{using(var dialog=new AppearanceDialog(()=>appearance,ApplyAppearance))dialog.ShowDialog(centerOwner());},()=>modules.Enabled,modules.Toggle,modules.ShowSettings,modules.ShowDockAppearance,()=>nativeTaskbar.Enabled,ToggleNativeStyle,ToggleAlwaysOnTop,ToggleFullscreenPreference,ShowTranslator,ShowTyper,CheckForUpdates);
+        var center=new SettingsCenter(()=>appearance,delegate{using(var dialog=new AppearanceDialog(()=>appearance,ApplyAppearance))dialog.ShowDialog(centerOwner());},()=>modules.Enabled,modules.Toggle,modules.ShowSettings,modules.ShowDockAppearance,()=>nativeTaskbar.Enabled,ToggleNativeStyle,ToggleAlwaysOnTop,ToggleFullscreenPreference,ShowTranslator,ShowTyper,ShowWallpaperPreview,CheckForUpdates);
         settingsCenter=center;center.FormClosed+=delegate{if(settingsCenter==center)settingsCenter=null;};RevealForDock();center.Show();center.Activate();
     }
     private Form centerOwner(){return settingsCenter;}
+    private void ShowWallpaperPreview(){using(var preview=new WallpaperPreview())preview.ShowDialog(centerOwner());}
     private int CompositeLeft(Rectangle screen,int total,int leftWing){
         int coreWidth=(int)Math.Round(LogicalWidth*scale),w=(int)Math.Round(total*scale),margin=(int)Math.Round(16*scale);
         int coreLeft=appearance.Alignment==0?screen.Left+margin:appearance.Alignment==2?screen.Right-coreWidth-margin:screen.Left+(screen.Width-coreWidth)/2;
