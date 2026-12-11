@@ -94,6 +94,7 @@ internal sealed class Island : Form
     internal AppearanceSettings DockTheme {get{return appearance;}}
     private VioletOS.Desktop workspace;
     private TranslatorWindow translator;
+    private LiveSelectController liveSelect;
     private AppearanceSettings appearance = AppearanceSettings.Load();
     private System.Drawing.Icon ownedIcon;
     private bool shuttingDown;
@@ -226,7 +227,8 @@ internal sealed class Island : Form
     private void OpenTranslator(bool paste){
         if(shuttingDown)return;
         if(translator==null||translator.IsDisposed){
-            translator=new TranslatorWindow();
+            if(liveSelect==null)liveSelect=new LiveSelectController();
+            translator=new TranslatorWindow(liveSelect);
             translator.FormClosed+=delegate{translator=null;};
             translator.Show();
         }
@@ -569,6 +571,7 @@ internal sealed class Island : Form
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
             if(translator!=null&&!translator.IsDisposed)translator.Close();
+            if(liveSelect!=null){liveSelect.Dispose();liveSelect=null;}
             tray.Visible=false; tray.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();
             if(ownedIcon!=null) ownedIcon.Dispose();
