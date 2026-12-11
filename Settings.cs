@@ -7,8 +7,8 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 internal sealed class AppearanceSettings {
-    internal int Alignment=1, Radius=23, Opacity=100;
-    internal bool AutoHide=true, Glass=true;
+    internal int Alignment=1, Radius=27, Opacity=100;
+    internal bool AutoHide=true, Glass=true, NativeAcrylic=false;
     internal Color Background=Color.FromArgb(19,19,19), Border=Color.FromArgb(63,63,63);
     private static string FilePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","appearance.txt"); } }
     internal static AppearanceSettings Load() {
@@ -19,10 +19,11 @@ internal sealed class AppearanceSettings {
             int n; if(!int.TryParse(value,NumberStyles.Integer,CultureInfo.InvariantCulture,out n)) continue;
             switch(key) {
                 case "Alignment": settings.Alignment=Math.Max(0,Math.Min(2,n)); break;
-                case "Radius": settings.Radius=Math.Max(4,Math.Min(26,n)); break;
+                case "Radius": settings.Radius=Math.Max(4,Math.Min(27,n)); break;
                 case "Opacity": settings.Opacity=Math.Max(55,Math.Min(100,n)); break;
                 case "AutoHide": settings.AutoHide=n!=0; break;
                 case "Glass": settings.Glass=n!=0; break;
+                case "NativeAcrylic": settings.NativeAcrylic=n!=0; break;
                 case "Background": settings.Background=Color.FromArgb(n); break;
                 case "Border": settings.Border=Color.FromArgb(n); break;
             }
@@ -32,7 +33,7 @@ internal sealed class AppearanceSettings {
     internal bool Save() {
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-            File.WriteAllLines(FilePath,new[]{"Alignment="+Alignment,"Radius="+Radius,"Opacity="+Opacity,"AutoHide="+(AutoHide?1:0),"Glass="+(Glass?1:0),"Background="+Background.ToArgb(),"Border="+Border.ToArgb()});
+            File.WriteAllLines(FilePath,new[]{"Alignment="+Alignment,"Radius="+Radius,"Opacity="+Opacity,"AutoHide="+(AutoHide?1:0),"Glass="+(Glass?1:0),"NativeAcrylic="+(NativeAcrylic?1:0),"Background="+Background.ToArgb(),"Border="+Border.ToArgb()});
             return true;
         } catch(IOException) { return false; } catch(UnauthorizedAccessException) { return false; }
     }
@@ -67,7 +68,7 @@ internal sealed class AppearanceDialog : PillWindow {
     readonly PillButton topHide,glassButton,taskbarHide,radiusValue,opacityValue;
     readonly TextBox backgroundHex,borderHex;
     int position,radius,opacity;
-    bool hide,glass;
+    bool hide,glass,nativeAcrylic;
     internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply,Action showModules):base("upyay · Control center",new Size(570,620)) {
         this.apply=apply;
         Header("Control center",570);
@@ -80,13 +81,13 @@ internal sealed class AppearanceDialog : PillWindow {
         LabelAt("Corner radius",20,174,120,34);
         Pill("−",148,174,51,34,delegate{radius=Math.Max(4,radius-1);RefreshPanel();});
         radiusValue=Pill("",205,174,80,34,delegate{},true);radiusValue.TabStop=false;radiusValue.Enabled=false;
-        Pill("+",291,174,51,34,delegate{radius=Math.Min(26,radius+1);RefreshPanel();});
+        Pill("+",291,174,51,34,delegate{radius=Math.Min(27,radius+1);RefreshPanel();});
         LabelAt("Opacity / tint",20,218,120,34);
         Pill("−",148,218,51,34,delegate{opacity=Math.Max(55,opacity-5);RefreshPanel();});
         opacityValue=Pill("",205,218,80,34,delegate{},true);opacityValue.TabStop=false;opacityValue.Enabled=false;
         Pill("+",291,218,51,34,delegate{opacity=Math.Min(100,opacity+5);RefreshPanel();});
         topHide=Pill("",364,174,186,34,delegate{hide=!hide;RefreshPanel();});
-        glassButton=Pill("",364,218,186,34,delegate{glass=!glass;RefreshPanel();});
+        glassButton=Pill("",364,218,186,34,delegate{if(!glass){glass=true;nativeAcrylic=false;}else if(!nativeAcrylic){nativeAcrylic=true;}else{glass=false;nativeAcrylic=false;}RefreshPanel();});
         LabelAt("Background",20,266,120,34);
         backgroundHex=HexField(148,266);
         AddSwatch(backgroundHex,264,266,Color.FromArgb(8,8,8));
@@ -129,21 +130,21 @@ internal sealed class AppearanceDialog : PillWindow {
         color=Color.FromArgb(255,(n>>16)&255,(n>>8)&255,n&255);return true;
     }
     private void Fill(AppearanceSettings s) {
-        position=s.Alignment;radius=s.Radius;opacity=s.Opacity;hide=s.AutoHide;glass=s.Glass;backgroundHex.Text=Hex(s.Background);borderHex.Text=Hex(s.Border);RefreshPanel();
+        position=s.Alignment;radius=s.Radius;opacity=s.Opacity;hide=s.AutoHide;glass=s.Glass;nativeAcrylic=s.NativeAcrylic;backgroundHex.Text=Hex(s.Background);borderHex.Text=Hex(s.Border);RefreshPanel();
     }
     private void RefreshPanel(){
         for(int i=0;i<3;i++)positions[i].Selected=i==position;
         radiusValue.Text=radius+" px";opacityValue.Text=opacity+"%";
         topHide.Text="Panel auto-hide: "+(hide?"ON":"OFF");topHide.Selected=hide;
-        glassButton.Text="Glass / Acrylic: "+(glass?"ON":"OFF");glassButton.Selected=glass;
+        glassButton.Text=!glass?"Glass: OFF":nativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=glass;
     }
     private void Save() {
         Color bg,line;
         if(!ParseHex(backgroundHex.Text,out bg)||!ParseHex(borderHex.Text,out line)){state.Text="Use a color in #RRGGBB format.";return;}
         if(bg.GetBrightness()>0.45f){state.Text="Choose a darker background for readable white labels.";return;}
-        var settings=new AppearanceSettings{Alignment=position,Radius=radius,Opacity=opacity,AutoHide=hide,Glass=glass,Background=bg,Border=line};
+        var settings=new AppearanceSettings{Alignment=position,Radius=radius,Opacity=opacity,AutoHide=hide,Glass=glass,NativeAcrylic=nativeAcrylic,Background=bg,Border=line};
         if(!settings.Save()){state.Text="Unable to save settings to LocalAppData.";return;}
-        apply(settings);state.Text=glass?"Saved. Windows controls Acrylic; tint fallback if unavailable.":"Saved and applied.";
+        apply(settings);state.Text=!glass?"Saved and applied.":nativeAcrylic?"Windows Acrylic uses OS corner radius.":"Pill shape: exact corners, tinted fallback if needed.";
     }
     private void RefreshStatus() {
         bool? hidden=WindowsTaskbar.IsHidden();
