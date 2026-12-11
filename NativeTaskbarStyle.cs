@@ -1,0 +1,199 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Automation;
+
+// Experimental region-only style of the original Explorer taskbar.
+// No DLL injection, replacement icons, shell hooks, or elevated process.
+internal static class NativeTaskbarLayout {
+    internal static bool TryLayout(Rectangle bar,List<Rectangle> controls,out List<Rectangle> regions){
+        regions=new List<Rectangle>();
+        if(bar.Height<28||bar.Height>100||bar.Width<650||controls.Count<4)return false;
+        int pad=Math.Max(8,bar.Height/5),gap=Math.Max(42,bar.Height);
+        var sorted=new List<Rectangle>(controls);
+        sorted.Sort((a,b)=>a.Left.CompareTo(b.Left));
+        int left=-1,right=-1;
+        foreach(var c in sorted){
+            if(!bar.Contains(c)||c.Width<2||c.Height<2||c.Width>bar.Width/2)return false;
+            int x=c.Left-bar.Left,end=c.Right-bar.Left;
+            if(left<0){left=x;right=end;continue;}
+            if(x-right<=gap){right=Math.Max(right,end);continue;}
+            regions.Add(Expand(left,right,bar,pad));left=x;right=end;
+        }
+        if(left>=0)regions.Add(Expand(left,right,bar,pad));
+        // A genuine split is necessary. Keep all detected controls and any left widgets.
+        if(regions.Count<2||regions.Count>4||regions[regions.Count-1].Right<bar.Width*.85||regions[0].Left>bar.Width*.75){regions.Clear();return false;}
+        return true;
+    }
+    static Rectangle Expand(int left,int right,Rectangle bar,int pad){
+        int x=Math.Max(0,left-pad),end=Math.Min(bar.Width,right+pad);
+        return new Rectangle(x,0,end-x,bar.Height);
+    }
+}
+internal sealed class NativeTaskbarStyle : IDisposable {
+    [StructLayout(LayoutKind.Sequential)] struct NativeRect{internal int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out NativeRect rect);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd,IntPtr region,bool redraw);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int left,int top,int right,int bottom);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int left,int top,int right,int bottom,int width,int height);
+    [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dest,IntPtr a,IntPtr b,int mode);
+    [DllImport("gdi32.dll")] static extern bool EqualRgn(IntPtr a,IntPtr b);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
+    sealed class Sample {internal IntPtr Window;internal uint Pid;internal Rectangle Bar;internal List<Rectangle> Regions;}
+    Task<Sample> pending;
+    Sample current;
+    bool enabled,disposed,announced;
+    long next;
+    readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
+    internal bool Enabled{get{return enabled;}}
+    static string Marker {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","native-taskbar-region.txt");}}
+    static Rectangle Bounds(IntPtr window){
+        NativeRect r;if(!GetWindowRect(window,out r))return Rectangle.Empty;
+        return Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom);
+    }
+    static uint Pid(IntPtr window){uint id;GetWindowThreadProcessId(window,out id);return id;}
+    static bool IsCurrent(Sample s){return s!=null&&s.Window!=IntPtr.Zero&&FindWindow("Shell_TrayWnd",null)==s.Window&&Pid(s.Window)==s.Pid;}
+    static bool NativeVisible(){return WindowsTaskbar.IsHidden()==false;}
+    static Sample Inspect(){
+        try{
+            if(!NativeVisible())return null;
+            IntPtr hwnd=FindWindow("Shell_TrayWnd",null);if(hwnd==IntPtr.Zero)return null;
+            Rectangle bar=Bounds(hwnd);
+            if(bar.Width<650||bar.Height<28||bar.Height>100)return null;
+            var root=AutomationElement.FromHandle(hwnd);
+            if(root==null)return null;
+            var controls=new List<Rectangle>();bool start=false;
+            var cache=new CacheRequest();
+            cache.Add(AutomationElement.BoundingRectangleProperty);cache.Add(AutomationElement.IsOffscreenProperty);
+            cache.Add(AutomationElement.AutomationIdProperty);cache.Add(AutomationElement.ClassNameProperty);
+            var condition=new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.SplitButton),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.CheckBox),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.RadioButton),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.MenuItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Hyperlink));
+            using(cache.Activate()){
+                var items=root.FindAll(TreeScope.Descendants,condition);
+                if(items.Count>350)return null;
+                foreach(AutomationElement item in items){
+                    if(item.Cached.IsOffscreen)continue;
+                    var r=item.Cached.BoundingRectangle;
+                    if(r.IsEmpty||Double.IsInfinity(r.X)||Double.IsInfinity(r.Y)||Double.IsInfinity(r.Width)||Double.IsInfinity(r.Height))continue;
+                    if(r.Width<2||r.Height<2)continue;
+                    var rect=Rectangle.FromLTRB((int)Math.Floor(r.Left),(int)Math.Floor(r.Top),(int)Math.Ceiling(r.Right),(int)Math.Ceiling(r.Bottom));
+                    if(!bar.IntersectsWith(rect))continue;
+                    // If a reported actionable control crosses the bar boundary, do not risk clipping it.
+                    if(!bar.Contains(rect))return null;
+                    string id=item.Cached.AutomationId??"",cls=item.Cached.ClassName??"";
+                    if(id.Equals("Start",StringComparison.OrdinalIgnoreCase)||id.IndexOf("StartButton",StringComparison.OrdinalIgnoreCase)>=0||cls.IndexOf("StartButton",StringComparison.OrdinalIgnoreCase)>=0)start=true;
+                    controls.Add(rect);
+                }
+            }
+            List<Rectangle> regions;
+            if(!start||!NativeTaskbarLayout.TryLayout(bar,controls,out regions))return null;
+            return new Sample{Window=hwnd,Pid=Pid(hwnd),Bar=bar,Regions=regions};
+        }catch{return null;}
+    }
+    static IntPtr RegionFor(List<Rectangle> regions){
+        IntPtr full=CreateRectRgn(0,0,0,0);if(full==IntPtr.Zero)return IntPtr.Zero;
+        foreach(var r in regions){
+            int radius=Math.Min(r.Height,Math.Max(8,r.Width/2));
+            IntPtr part=CreateRoundRectRgn(r.Left,r.Top,r.Right+1,r.Bottom+1,radius,radius);
+            if(part==IntPtr.Zero){DeleteObject(full);return IntPtr.Zero;}
+            int ok=CombineRgn(full,full,part,2);DeleteObject(part);
+            if(ok==0){DeleteObject(full);return IntPtr.Zero;}
+        }
+        return full;
+    }
+    static bool Matches(Sample s){
+        if(!IsCurrent(s))return false;
+        IntPtr actual=CreateRectRgn(0,0,0,0),expected=RegionFor(s.Regions);
+        try{return actual!=IntPtr.Zero&&expected!=IntPtr.Zero&&GetWindowRgn(s.Window,actual)!=0&&EqualRgn(actual,expected);}
+        finally{if(actual!=IntPtr.Zero)DeleteObject(actual);if(expected!=IntPtr.Zero)DeleteObject(expected);}
+    }
+    static bool Unshaped(IntPtr hwnd){
+        IntPtr r=CreateRectRgn(0,0,0,0);if(r==IntPtr.Zero)return false;
+        try{return GetWindowRgn(hwnd,r)==0;}finally{DeleteObject(r);}
+    }
+    static string Encode(Sample s){
+        var pieces=new List<string>{s.Window.ToInt64().ToString(CultureInfo.InvariantCulture),s.Pid.ToString(CultureInfo.InvariantCulture)};
+        foreach(var r in s.Regions)pieces.Add(r.X+","+r.Y+","+r.Width+","+r.Height);
+        return String.Join(";",pieces.ToArray());
+    }
+    static Sample Decode(string value){
+        try{
+            string[] parts=value.Split(';');if(parts.Length<4||parts.Length>6)return null;
+            var sample=new Sample{Window=new IntPtr(Int64.Parse(parts[0],CultureInfo.InvariantCulture)),Pid=UInt32.Parse(parts[1],CultureInfo.InvariantCulture),Regions=new List<Rectangle>()};
+            for(int i=2;i<parts.Length;i++){string[] v=parts[i].Split(',');if(v.Length!=4)return null;int x=Int32.Parse(v[0]),y=Int32.Parse(v[1]),w=Int32.Parse(v[2]),h=Int32.Parse(v[3]);if(x<0||y!=0||w<1||w>16384||h<28||h>100)return null;sample.Regions.Add(new Rectangle(x,y,w,h));}
+            return sample;
+        }catch{return null;}
+    }
+    static bool Mark(Sample old,Sample next){
+        try{Directory.CreateDirectory(Path.GetDirectoryName(Marker));var rows=new List<string>();if(old!=null)rows.Add(Encode(old));rows.Add(Encode(next));File.WriteAllLines(Marker,rows.ToArray());return true;}catch{return false;}
+    }
+    static void ClearMarker(){try{File.Delete(Marker);}catch{}}
+    internal static bool Recover(){
+        try{
+            if(!File.Exists(Marker))return true;
+            foreach(string line in File.ReadAllLines(Marker)){
+                var saved=Decode(line);if(saved==null||!Matches(saved))continue;
+                if(SetWindowRgn(saved.Window,IntPtr.Zero,true)==0)return false;
+                break;
+            }
+            ClearMarker();return true;
+        }catch{return false;}
+    }
+    void Restore(){
+        if(current==null)return;
+        if(Matches(current)){if(SetWindowRgn(current.Window,IntPtr.Zero,true)==0)return;}
+        current=null;ClearMarker();
+    }
+    static bool SameRegions(Sample a,Sample b){
+        if(a==null||a.Window!=b.Window||a.Pid!=b.Pid||a.Regions.Count!=b.Regions.Count)return false;
+        for(int i=0;i<a.Regions.Count;i++)if(a.Regions[i]!=b.Regions[i])return false;
+        return true;
+    }
+    bool Apply(Sample sample){
+        if(!IsCurrent(sample)||Bounds(sample.Window)!=sample.Bar||!NativeVisible())return false;
+        if(current!=null){
+            if(!IsCurrent(current)){Restore();return false;}
+            if(!Matches(current)){current=null;ClearMarker();return false;}
+            if(SameRegions(current,sample))return true;
+        }else if(!Unshaped(sample.Window))return false;
+        IntPtr region=RegionFor(sample.Regions);if(region==IntPtr.Zero)return false;
+        if(!Mark(current,sample)){DeleteObject(region);return false;}
+        if(SetWindowRgn(sample.Window,region,true)==0){DeleteObject(region);if(current==null)ClearMarker();return false;}
+        current=sample;return true;
+    }
+    internal void Toggle(){
+        if(enabled){enabled=false;Restore();return;}
+        if(!NativeVisible()){PillNotice.Show("Native taskbar","Turn off Windows taskbar auto-hide before trying this style.");return;}
+        enabled=true;announced=false;next=0;Tick();
+    }
+    internal void Tick(){
+        if(disposed)return;
+        if(pending!=null&&pending.IsCompleted){
+            var task=pending;pending=null;
+            if(enabled){
+                Sample sample=task.Status==TaskStatus.RanToCompletion?task.Result:null;
+                if(sample==null||!Apply(sample)){enabled=false;Restore();PillNotice.Show("Native taskbar","This Windows layout could not be styled safely. The original taskbar is unchanged.");}
+                else if(!announced){announced=true;PillNotice.Show("Native taskbar","Experimental native capsule style is active. Toggle it again to restore.");}
+            }
+        }
+        if(enabled&&current!=null&&(!IsCurrent(current)||!NativeVisible()||Bounds(current.Window)!=current.Bar)){Restore();}
+        if(!enabled||pending!=null||clock.ElapsedMilliseconds<next)return;
+        next=clock.ElapsedMilliseconds+1600;
+        pending=Task.Factory.StartNew<Sample>(Inspect,TaskCreationOptions.LongRunning);
+    }
+    public void Dispose(){disposed=true;enabled=false;Restore();}
+}
