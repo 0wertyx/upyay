@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal static class Program
@@ -46,8 +47,8 @@ internal sealed class Island : Form
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll",SetLastError=true)] private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd,int id);
-    private const int TranslatorHotkey=0x5A12;
-    private bool translatorHotkeyRegistered;
+    private const int TranslatorHotkey=0x5A12,TyperHotkey=0x5A13;
+    private bool translatorHotkeyRegistered,typerHotkeyRegistered;
     [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
@@ -95,6 +96,8 @@ internal sealed class Island : Form
     private VioletOS.Desktop workspace;
     private TranslatorWindow translator;
     private LiveSelectController liveSelect;
+    private LiveTyperWindow typer;
+    private bool typerOpening,typerConsent;
     private AppearanceSettings appearance = AppearanceSettings.Load();
     private System.Drawing.Icon ownedIcon;
     private bool shuttingDown;
@@ -194,6 +197,7 @@ internal sealed class Island : Form
         popup.Add("Control center", false, ShowAppearance);
         popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
         popup.Add("Translator · Ctrl+Alt+T",false,ShowTranslator);
+        popup.Add("Live Typer · Ctrl+Alt+Y",false,ShowTyper);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
             manuallyHidden = false; hoverUntil = clock.ElapsedMilliseconds + 1200; Toggle();
         });
@@ -228,7 +232,7 @@ internal sealed class Island : Form
         if(shuttingDown)return;
         if(translator==null||translator.IsDisposed){
             if(liveSelect==null)liveSelect=new LiveSelectController();
-            translator=new TranslatorWindow(liveSelect);
+            translator=new TranslatorWindow(liveSelect,ShowTyper);
             translator.FormClosed+=delegate{translator=null;};
             translator.Show();
         }
@@ -236,6 +240,33 @@ internal sealed class Island : Form
         if(!translator.Visible)translator.Show();
         if(paste)translator.PasteClipboard();
         translator.Activate();
+    }
+    internal async void ShowTyper(){
+        if(shuttingDown||typerOpening)return;
+        IntPtr fg=GetForegroundWindow();
+        if(!ForegroundSelection.External(fg)&&typer!=null&&!typer.IsDisposed&&typer.Visible){typer.Resume();return;}
+        typerOpening=true;
+        try{
+            TyperDestination destination=null;
+            if(ForegroundSelection.External(fg)){
+                var capture=Task.Run(()=>TyperDestination.Capture(fg));
+                if(await Task.WhenAny(capture,Task.Delay(450))==capture)destination=await capture;
+            }
+            if(shuttingDown)return;
+            if(!typerConsent){
+                using(var dialog=new PillWindow("Live Typer",new Size(500,233))){
+                    dialog.Header("Live Typer · online",500);
+                    dialog.LabelAt("The draft you type in the Live Typer window is translated online using MyMemory. No other keyboard input is read. Insert is explicit and never sends a message.",20,62,460,100,true);
+                    dialog.Pill("Cancel",20,174,220,38,dialog.Close);
+                    dialog.Pill("Enable",252,174,228,38,delegate{dialog.DialogResult=DialogResult.OK;dialog.Close();},true);
+                    if(dialog.ShowDialog()!=DialogResult.OK)return;
+                }
+                typerConsent=true;
+            }
+            if(typer==null||typer.IsDisposed){typer=new LiveTyperWindow();typer.FormClosed+=delegate{typer=null;};}
+            typer.Open(destination);
+        }catch(Exception){PillNotice.Show("Live Typer","Unable to open the composer.");}
+        finally{typerOpening=false;}
     }
     private bool settingsOpen;
     private void ShowAppearance()
@@ -269,8 +300,8 @@ internal sealed class Island : Form
         finally{applyingGlass=false;}
         Invalidate();
     }
-    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);translatorHotkeyRegistered=RegisterHotKey(Handle,TranslatorHotkey,0x4003,0x54);if(glassReady&&!applyingGlass)ApplyGlass();}
-    protected override void OnHandleDestroyed(EventArgs e){if(translatorHotkeyRegistered){UnregisterHotKey(Handle,TranslatorHotkey);translatorHotkeyRegistered=false;}base.OnHandleDestroyed(e);}
+    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);translatorHotkeyRegistered=RegisterHotKey(Handle,TranslatorHotkey,0x4003,0x54);typerHotkeyRegistered=RegisterHotKey(Handle,TyperHotkey,0x4003,0x59);if(glassReady&&!applyingGlass)ApplyGlass();}
+    protected override void OnHandleDestroyed(EventArgs e){if(translatorHotkeyRegistered){UnregisterHotKey(Handle,TranslatorHotkey);translatorHotkeyRegistered=false;}if(typerHotkeyRegistered){UnregisterHotKey(Handle,TyperHotkey);typerHotkeyRegistered=false;}base.OnHandleDestroyed(e);}
     protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
     private void SyncGlass(){
         if(glass==null||!glass.Active)return;
@@ -284,6 +315,7 @@ internal sealed class Island : Form
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(Visible)WindowOrder.Raise(this,IntPtr.Zero);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void WndProc(ref Message m){
         if(m.Msg==0x0312&&m.WParam.ToInt32()==TranslatorHotkey){OpenTranslator(true);m.Result=IntPtr.Zero;return;}
+        if(m.Msg==0x0312&&m.WParam.ToInt32()==TyperHotkey){ShowTyper();m.Result=IntPtr.Zero;return;}
         if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
         base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyGlass();}
     internal Rectangle DockTargetBounds {get{
@@ -571,6 +603,7 @@ internal sealed class Island : Form
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
             if(translator!=null&&!translator.IsDisposed)translator.Close();
+            if(typer!=null&&!typer.IsDisposed)typer.Close();
             if(liveSelect!=null){liveSelect.Dispose();liveSelect=null;}
             tray.Visible=false; tray.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();
