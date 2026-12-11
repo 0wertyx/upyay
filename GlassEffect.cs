@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -23,6 +24,7 @@ internal static class GlassEffect {
             return DwmExtendFrameIntoClientArea(hwnd,ref margins)==0&&DwmSetWindowAttribute(hwnd,38,ref acrylic,4)==0;
         }catch(DllNotFoundException){return false;}catch(EntryPointNotFoundException){return false;}
     }
+    internal static bool EnableHostBrush(IntPtr hwnd){try{int enabled=1;return DwmSetWindowAttribute(hwnd,17,ref enabled,4)==0;}catch{return false;}}
     internal static void Clear(Graphics graphics,Rectangle area){
         IntPtr dc=graphics.GetHdc();try{var rect=new NativeRect{Left=area.Left,Top=area.Top,Right=area.Right,Bottom=area.Bottom};FillRect(dc,ref rect,GetStockObject(4));}finally{graphics.ReleaseHdc(dc);}
     }
@@ -37,15 +39,87 @@ internal static class GlassGeometry {
         body=new Rectangle(outer.Left+coreOffset,y,Math.Min(coreWidth,outer.Width-coreOffset),outer.Bottom-y);
     }
 }
+// Windows Composition uses the host backdrop as a brush, clipped by our own geometry.
+// No screen capture and no dependency on an installed SDK at runtime.
+internal sealed class PillComposition:IDisposable {
+    [StructLayout(LayoutKind.Sequential)] struct QueueOptions {public int Size,ThreadType,ApartmentType;}
+    [DllImport("CoreMessaging.dll")] static extern int CreateDispatcherQueueController(QueueOptions options,out IntPtr controller);
+    [ComImport,Guid("29E691FA-4567-4DCA-B319-D0F207EB6807"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDesktopInterop {void CreateDesktopWindowTarget(IntPtr hwnd,[MarshalAs(UnmanagedType.Bool)] bool topmost,out IntPtr target);}
+    [ComImport,Guid("A1BEA8BA-D726-4663-8129-6B5E7927FFA6"),InterfaceType(ComInterfaceType.InterfaceIsIInspectable)]
+    interface ITarget {
+        object Root { [return:MarshalAs(UnmanagedType.IInspectable)] get; [param:MarshalAs(UnmanagedType.IInspectable)] set; }
+    }
+    static IntPtr queue;
+    static object compositor;
+    static Type compositorType,visualType,geometryType,spriteType;
+    ITarget target;
+    object sprite,geometry,clip,brush;
+    int width,height;float radius;
+    static Type WinType(string name){return Type.GetType("Windows.UI.Composition."+name+", Windows, ContentType=WindowsRuntime",true);}
+    static object Invoke(Type type,object instance,string method,params object[] args){
+        foreach(var m in type.GetMethods()){if(m.Name==method&&m.GetParameters().Length==args.Length)return m.Invoke(instance,args);}
+        throw new MissingMethodException(type.FullName,method);
+    }
+    static void Set(Type type,object instance,string property,object value){type.GetProperty(property).SetValue(instance,value,null);}
+    static void SetVector(Type type,object instance,string property,float x,float y){
+        var p=type.GetProperty(property);object vector=Activator.CreateInstance(p.PropertyType,new object[]{x,y});p.SetValue(instance,vector,null);
+    }
+    private static void Initialize(){
+        if(compositor!=null)return;
+        if(queue==IntPtr.Zero){
+            var options=new QueueOptions{Size=12,ThreadType=2,ApartmentType=2};
+            int hr=CreateDispatcherQueueController(options,out queue);if(hr<0&&queue==IntPtr.Zero)Marshal.ThrowExceptionForHR(hr);
+        }
+        compositorType=WinType("Compositor");visualType=WinType("Visual");spriteType=WinType("SpriteVisual");geometryType=WinType("CompositionRoundedRectangleGeometry");
+        compositor=Activator.CreateInstance(compositorType);
+    }
+    internal static PillComposition TryCreate(IntPtr hwnd){
+        var p=new PillComposition();
+        try{
+            if(!GlassEffect.EnableHostBrush(hwnd))return null;
+            Initialize();
+            var interop=(IDesktopInterop)compositor;IntPtr raw;
+            interop.CreateDesktopWindowTarget(hwnd,true,out raw);
+            if(raw==IntPtr.Zero)return null;
+            try{p.target=(ITarget)Marshal.GetObjectForIUnknown(raw);}finally{Marshal.Release(raw);}
+            p.sprite=Invoke(compositorType,compositor,"CreateSpriteVisual");
+            p.brush=Invoke(compositorType,compositor,"CreateHostBackdropBrush");
+            p.geometry=Invoke(compositorType,compositor,"CreateRoundedRectangleGeometry");
+            p.clip=Invoke(compositorType,compositor,"CreateGeometricClip",p.geometry);
+            Set(spriteType,p.sprite,"Brush",p.brush);Set(visualType,p.sprite,"Clip",p.clip);
+            p.target.Root=p.sprite;
+            return p;
+        }catch{p.Dispose();return null;}
+    }
+    internal bool Resize(int w,int h,float r){
+        if(w==width&&h==height&&r==radius)return true;
+        try{
+            r=Math.Min(r,Math.Min(w,h)/2f);
+            SetVector(visualType,sprite,"Size",w,h);
+            SetVector(geometryType,geometry,"Size",w,h);
+            SetVector(geometryType,geometry,"CornerRadius",r,r);
+            width=w;height=h;radius=r;return true;
+        }catch{return false;}
+    }
+    private static void Close(object obj){try{var d=obj as IDisposable;if(d!=null)d.Dispose();}catch{}}
+    public void Dispose(){try{if(target!=null)target.Root=null;}catch{}Close(clip);Close(geometry);Close(brush);Close(sprite);target=null;clip=geometry=brush=sprite=null;}
+}
 internal sealed class GlassBackdrop:Form {
-    internal GlassBackdrop(){
+    readonly bool system;
+    PillComposition composition;
+    internal GlassBackdrop(bool system){
+        this.system=system;
         FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
         BackColor=Color.Black;AutoScaleMode=AutoScaleMode.None;TopMost=true;
     }
-    protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.ExStyle|=0x08000000|0x80|0x20;cp.Style|=0x00040000;return cp;}}
+    internal bool Prepare(){if(system)return GlassEffect.TryBackdrop(Handle);composition=PillComposition.TryCreate(Handle);return composition!=null;}
+    internal bool Shape(Size size,float radius){return system||(composition!=null&&composition.Resize(size.Width,size.Height,radius));}
+    protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.ExStyle|=0x08000000|0x80|0x20;if(system)cp.Style|=0x00040000;else cp.ExStyle|=0x00200000;return cp;}}
     protected override bool ShowWithoutActivation{get{return true;}}
-    protected override void OnPaintBackground(PaintEventArgs e){GlassEffect.Clear(e.Graphics,ClientRectangle);}
-    protected override void WndProc(ref Message m){if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}if(m.Msg==0x83){m.Result=IntPtr.Zero;return;}base.WndProc(ref m);if(m.Msg==0x031E&&IsHandleCreated)GlassEffect.TryBackdrop(Handle);}
+    protected override void OnPaintBackground(PaintEventArgs e){if(system)GlassEffect.Clear(e.Graphics,ClientRectangle);}
+    protected override void WndProc(ref Message m){if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}if(m.Msg==0x83){m.Result=IntPtr.Zero;return;}base.WndProc(ref m);if(system&&m.Msg==0x031E&&IsHandleCreated)GlassEffect.TryBackdrop(Handle);}
+    protected override void Dispose(bool disposing){if(disposing&&composition!=null){composition.Dispose();composition=null;}base.Dispose(disposing);}
 }
 internal sealed class GlassLayer:IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct PointNative {public int X,Y;internal PointNative(int x,int y){X=x;Y=y;}}
@@ -67,7 +141,7 @@ internal sealed class GlassLayer:IDisposable {
     IntPtr installed,dc,dib,old,bits;
     Bitmap bitmap;
     int width,height;
-    bool queued,rendering,disposed;
+    bool queued,rendering,disposed,systemAcrylic;
     internal bool Active{get;private set;}
     internal bool Native{get;private set;}
     internal GlassLayer(Form owner){this.owner=owner;}
@@ -77,16 +151,16 @@ internal sealed class GlassLayer:IDisposable {
         int next=enabled?(style|0x80000):(style&~0x80000);
         if(next!=style)SetWindowLong(hwnd,-20,next);
     }
-    internal void Configure(bool requested,int opacity){
+    internal void Configure(bool requested,int opacity,bool system){
         if(disposed)return;
         if(!requested){Disable();owner.Opacity=opacity/100.0;return;}
-        if(Active&&owner.IsHandleCreated&&installed==owner.Handle)return;
-        Disable();
+        if(Active&&owner.IsHandleCreated&&installed==owner.Handle&&systemAcrylic==system)return;
+        Disable();systemAcrylic=system;
         owner.Opacity=1;owner.AllowTransparency=false;installed=owner.Handle;
         // Clear legacy uniform opacity first; ULW requires a fresh layered style.
         SetLayered(false);SetLayered(true);Active=true;
-        header=new GlassBackdrop();
-        Native=GlassEffect.TryBackdrop(header.Handle);
+        header=new GlassBackdrop(systemAcrylic);
+        Native=header.Prepare();
         if(!Native){header.Dispose();header=null;}
     }
     private void Disable(){
@@ -113,10 +187,11 @@ internal sealed class GlassLayer:IDisposable {
         old=SelectObject(dc,dib);
         bitmap=new Bitmap(w,h,w*4,PixelFormat.Format32bppPArgb,bits);width=w;height=h;return true;
     }
-    internal void Sync(Rectangle top,Rectangle extension){
+    internal void Sync(Rectangle top,Rectangle extension,float radius){
         if(!Active||!Native||!owner.Visible){HideBackdrops();return;}
         if(header==null)return;
-        if(!extension.IsEmpty&&body==null){body=new GlassBackdrop();if(!GlassEffect.TryBackdrop(body.Handle)){body.Dispose();body=null;Native=false;HideBackdrops();return;}}
+        if(!extension.IsEmpty&&body==null){body=new GlassBackdrop(systemAcrylic);if(!body.Prepare()){body.Dispose();body=null;Native=false;HideBackdrops();return;}}
+        if(!header.Shape(top.Size,radius)||(!extension.IsEmpty&&!body.Shape(extension.Size,radius))){Native=false;HideBackdrops();return;}
         if(header.TopMost!=owner.TopMost)header.TopMost=owner.TopMost;
         if(!header.Visible){header.Bounds=top;header.Show();}
         SetWindowPos(header.Handle,owner.Handle,top.X,top.Y,top.Width,top.Height,0x10|0x40);

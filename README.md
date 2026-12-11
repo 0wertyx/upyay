@@ -23,7 +23,7 @@ Open Control center → Floating modules → Modules: ON. Six optional movable p
 
 ## Glass / Acrylic
 
-The Control center includes a Glass / Acrylic switch for the island and floating dock modules. upyay requests Windows 11 Desktop Acrylic through Desktop Window Manager, using separate rounded background windows for the header and central expansion; interactive content is rendered as independent premultiplied-alpha pixels, so the backdrop never fills the unused sides of the expanded island. Native corner radius is controlled by Windows. If the native API is unsupported, the fallback is a shaped translucent tint with independent opaque foreground content, not blur. Windows transparency/accessibility settings decide the final appearance; no desktop screenshots or background sampling are used. Disable Glass to restore custom opaque colors and normal opacity controls.
+The Control center glass switch cycles PILL → Windows → OFF. The default PILL mode uses a half-height capsule radius and attempts Windows Composition host-backdrop visuals clipped to rounded geometry. If the composition backend is unavailable, the exact capsule remains using a premultiplied-alpha tinted fallback. The Windows mode is the previous system Acrylic, with OS-defined corner radius. Foreground content remains separately composited. Actual blur in PILL mode depends on the compositor and system policy; no screen capture is used.
 
 ## Animation and menus
 

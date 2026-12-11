@@ -49,6 +49,9 @@ namespace VioletOS {
             if(!extension.IsEmpty||header.Height!=54)return 17;
             GlassGeometry.Split(new Rectangle(100,10,348,205),0,348,54,10,out header,out extension);
             if(!extension.IsEmpty||header.Height!=205)return 18;
+            using(var pill=Island.FusionShape(1000,54,326,27)){
+                if(pill.IsVisible(1,1)||pill.IsVisible(999,1)||!pill.IsVisible(1,27)||!pill.IsVisible(999,27)||!pill.IsVisible(500,1))return 19;
+            }
             return 0;
         }
         [STAThread] static int Main(string[] args) {

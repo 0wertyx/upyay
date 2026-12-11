@@ -79,6 +79,7 @@ internal sealed class Island : Form
     private bool moduleDragging;
     private int CoreOffset {get{return modules==null?0:modules.LeftWidth;}}
     private int CompositeWidth {get{return modules==null?LogicalWidth:modules.TotalWidth;}}
+    private float PanelRadius {get{return appearance.Glass&&!appearance.NativeAcrylic?MiniHeight/2f:appearance.Radius;}}
     internal AppearanceSettings DockTheme {get{return appearance;}}
     private VioletOS.Desktop workspace;
     private AppearanceSettings appearance = AppearanceSettings.Load();
@@ -236,7 +237,7 @@ internal sealed class Island : Form
     }
     private void ApplyGlass(){
         if(applyingGlass)return;glassReady=true;applyingGlass=true;
-        try{if(glass==null)glass=new GlassLayer(this);glass.Configure(appearance.Glass,appearance.Opacity);}
+        try{if(glass==null)glass=new GlassLayer(this);glass.Configure(appearance.Glass,appearance.Opacity,appearance.NativeAcrylic);}
         finally{applyingGlass=false;}
         Invalidate();
     }
@@ -245,7 +246,7 @@ internal sealed class Island : Form
     private void SyncGlass(){
         if(glass==null||!glass.Active)return;
         Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*scale),(int)Math.Round(LogicalWidth*scale),(int)Math.Round(MiniHeight*scale),(int)Math.Round(10*scale),out header,out body);
-        glass.Sync(header,body);
+        glass.Sync(header,body,PanelRadius*scale);
     }
     private void RenderGlass(){if(glass==null||!glass.Active)return;SyncGlass();glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);});}
     protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
@@ -372,7 +373,7 @@ internal sealed class Island : Form
         bool resized=Width!=w || Height!=h;
         if(Bounds!=next) Bounds=next;
         if(resized || Region==null) {
-            using(var path=FusionShape(CompositeWidth,h/scale,CoreOffset,appearance.Radius))
+            using(var path=FusionShape(CompositeWidth,h/scale,CoreOffset,PanelRadius))
             using(var matrix=new Matrix()){
                 matrix.Scale(scale,scale);path.Transform(matrix);
                 Region previous=Region; Region=new Region(path); if(previous!=null) previous.Dispose();
@@ -420,7 +421,7 @@ internal sealed class Island : Form
     internal static GraphicsPath FusionShape(float w,float h,float left,float radius){
         float right=left+LogicalWidth,wingRight=w-right,top=MiniHeight;
         if(w<=LogicalWidth || h<=top+2)return Round(new RectangleF(0,0,w,h),radius);
-        float r=Math.Min(radius,top/2-1),bottom=Math.Min(r,Math.Max(1,(h-top)/2));
+        float r=Math.Min(radius,top/2),bottom=Math.Min(r,Math.Max(1,(h-top)/2));
         float ls=left>0?Math.Min(14,Math.Min(left-r-1,(h-top)/2)):0;
         float rs=wingRight>0?Math.Min(14,Math.Min(wingRight-r-1,(h-top)/2)):0;
         ls=Math.Max(0,ls);rs=Math.Max(0,rs);
@@ -539,8 +540,8 @@ internal sealed class Island : Form
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         float h=Height/scale;
-        using(var p=FusionShape(CompositeWidth,h,CoreOffset,appearance.Radius)){
-            if(layered&&native){using(var hit=new SolidBrush(Color.FromArgb(2,0,0,0)))g.FillPath(hit,p);}
+        using(var p=FusionShape(CompositeWidth,h,CoreOffset,PanelRadius)){
+            if(layered&&native){int tint=appearance.NativeAcrylic?2:115;using(var hit=new SolidBrush(Color.FromArgb(tint,appearance.Background)))g.FillPath(hit,p);}
             else {int alpha=layered?Math.Min(224,appearance.Opacity*255/100):255;using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),Color.FromArgb(alpha,appearance.Background),Color.FromArgb(alpha,ControlPaint.Dark(appearance.Background,0.2f)),35f))g.FillPath(b,p);}
             using(var pen=new Pen(layered?GlassEffect.Rim(appearance.Border):appearance.Border,1))g.DrawPath(pen,p);
         }
@@ -562,7 +563,7 @@ internal sealed class Island : Form
             g.DrawLines(p,new PointF[]{new PointF(323,27-dy),new PointF(328,27+dy),new PointF(333,27-dy)});
         }
         if(growth>0.02) {
-            using(var clip=Round(new RectangleF(0,0,LogicalWidth,h),appearance.Radius)) g.SetClip(clip,CombineMode.Intersect);
+            using(var clip=Round(new RectangleF(0,0,LogicalWidth,h),PanelRadius)) g.SetClip(clip,CombineMode.Intersect);
             using(var p=new Pen(Color.FromArgb(49,49,49))) g.DrawLine(p,18,54,330,54);
             Meter(g,"RAM",ramUsed.ToString("0.0",CultureInfo.InvariantCulture)+" / "+ramTotal.ToString("0.0",CultureInfo.InvariantCulture)+" GB",ramTotal>0?ramUsed/ramTotal:0,21,70);
             Meter(g,"CPU",Math.Round(cpu).ToString()+"%",cpu/100,190,70);
