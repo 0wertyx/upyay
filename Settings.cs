@@ -1,17 +1,55 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
+// Portable data belongs to the installation, never the temporary working directory.
+internal static class ProfileStorage {
+    static readonly string legacy=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay");
+    static readonly string desired=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"settings");
+    internal static readonly string Root=ChooseRoot();
+    static string ChooseRoot(){
+        try{
+            Directory.CreateDirectory(desired);
+            string probe=Path.Combine(desired,".write-"+Guid.NewGuid().ToString("N"));
+            File.WriteAllText(probe,"");File.Delete(probe);
+            foreach(string name in new[]{"appearance.txt","modules.txt","translator.txt","typer.txt"})Migrate(Path.Combine(legacy,name),Path.Combine(desired,name));
+            string notes=Path.Combine(legacy,"notes");
+            if(Directory.Exists(notes))foreach(string file in Directory.GetFiles(notes,"*.txt"))Migrate(file,Path.Combine(desired,"notes",Path.GetFileName(file)));
+            return desired;
+        }catch(IOException){return legacy;}catch(UnauthorizedAccessException){return legacy;}
+    }
+    static void Migrate(string from,string to){
+        if(!File.Exists(from)||File.Exists(to))return;Directory.CreateDirectory(Path.GetDirectoryName(to));File.Copy(from,to,false);
+    }
+    internal static bool Portable{get{return String.Equals(Root,desired,StringComparison.OrdinalIgnoreCase);}}
+    internal static string FileFor(string name){return Path.Combine(Root,name);}
+    internal static bool WriteLines(string path,string[] contents){
+        string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{Directory.CreateDirectory(Path.GetDirectoryName(path));File.WriteAllLines(temp,contents);if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);return true;}
+        catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+        finally{try{if(File.Exists(temp))File.Delete(temp);}catch{}}
+    }
+    internal static int[] ReadChoices(string name,params int[] defaults){
+        try{var lines=File.ReadAllLines(FileFor(name));for(int n=0;n<defaults.Length&&n<lines.Length;n++){int value;if(Int32.TryParse(lines[n],out value))defaults[n]=value;}}catch(IOException){}catch(UnauthorizedAccessException){}
+        return defaults;
+    }
+    internal static void SaveChoices(string name,params int[] choices){
+        var lines=new string[choices.Length];for(int n=0;n<choices.Length;n++)lines[n]=choices[n].ToString(CultureInfo.InvariantCulture);WriteLines(FileFor(name),lines);
+    }
+}
+
 internal sealed class AppearanceSettings {
     internal int Alignment=1, Radius=27, Opacity=100;
-    internal bool AutoHide=true, Glass=true, NativeAcrylic=false;
+    internal bool AutoHide=true, Glass=true, NativeAcrylic=false, AlwaysOnTop=true, FullscreenHide=true, NativeTaskbar=false;
     internal Color Background=Color.FromArgb(19,19,19), Border=Color.FromArgb(63,63,63);
     internal AppearanceSettings Copy(){return (AppearanceSettings)MemberwiseClone();}
-    private static string FilePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","appearance.txt"); } }
+    private static string FilePath { get { return ProfileStorage.FileFor("appearance.txt"); } }
     internal static AppearanceSettings Load() {
         var settings=new AppearanceSettings();
         try { foreach(string line in File.ReadAllLines(FilePath)) {
@@ -25,6 +63,9 @@ internal sealed class AppearanceSettings {
                 case "AutoHide": settings.AutoHide=n!=0; break;
                 case "Glass": settings.Glass=n!=0; break;
                 case "NativeAcrylic": settings.NativeAcrylic=n!=0; break;
+                case "AlwaysOnTop": settings.AlwaysOnTop=n!=0; break;
+                case "FullscreenHide": settings.FullscreenHide=n!=0; break;
+                case "NativeTaskbar": settings.NativeTaskbar=n!=0; break;
                 case "Background": settings.Background=Color.FromArgb(n); break;
                 case "Border": settings.Border=Color.FromArgb(n); break;
             }
@@ -32,11 +73,7 @@ internal sealed class AppearanceSettings {
         return settings;
     }
     internal bool Save() {
-        try {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-            File.WriteAllLines(FilePath,new[]{"Alignment="+Alignment,"Radius="+Radius,"Opacity="+Opacity,"AutoHide="+(AutoHide?1:0),"Glass="+(Glass?1:0),"NativeAcrylic="+(NativeAcrylic?1:0),"Background="+Background.ToArgb(),"Border="+Border.ToArgb()});
-            return true;
-        } catch(IOException) { return false; } catch(UnauthorizedAccessException) { return false; }
+        return ProfileStorage.WriteLines(FilePath,new[]{"Alignment="+Alignment,"Radius="+Radius,"Opacity="+Opacity,"AutoHide="+(AutoHide?1:0),"Glass="+(Glass?1:0),"NativeAcrylic="+(NativeAcrylic?1:0),"Background="+Background.ToArgb(),"Border="+Border.ToArgb(),"AlwaysOnTop="+(AlwaysOnTop?1:0),"FullscreenHide="+(FullscreenHide?1:0),"NativeTaskbar="+(NativeTaskbar?1:0)});
     }
 }
 
@@ -74,16 +111,17 @@ internal sealed class AppearanceDialog : PillWindow {
     readonly Action<AppearanceSettings> apply;
     readonly PillButton[] positions=new PillButton[3];
     readonly Label state,hz;
-    readonly PillButton topHide,glassButton,taskbarHide,taskbarAdmin;
+    readonly PillButton topHide,glassButton;
+    readonly Func<AppearanceSettings> current;
+    readonly Timer autosave=new Timer{Interval=300};bool ready,dirty;
     readonly Label radiusValue,opacityValue;readonly PillSlider radiusSlider,opacitySlider;
     readonly TextBox backgroundHex,borderHex;
     int position,radius,opacity;
     bool hide,glass,nativeAcrylic;
-    internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply,Action showModules,Action showDockAppearance):base("upyay · Control center",new Size(570,654)) {
-        this.apply=apply;
-        Header("Settings · upyay",570);
+    internal AppearanceDialog(Func<AppearanceSettings> current,Action<AppearanceSettings> apply):base("upyay · Top panel",new Size(570,452)) {
+        this.apply=apply;this.current=current;var settings=current();
+        Header("Top panel · appearance",570);
         hz=LabelAt("",20,61,355,24,true);
-        Pill("Dock settings",385,56,165,36,showModules);
         LabelAt("01  /  TOP PANEL",20,94,530,25,true);
         LabelAt("Position",20,126,120,35);
         string[] labels={"Left","Center","Right"};
@@ -106,19 +144,17 @@ internal sealed class AppearanceDialog : PillWindow {
         AddSwatch(borderHex,311,310,Color.FromArgb(220,220,224));
         AddSwatch(borderHex,358,310,Color.FromArgb(156,119,255));
         AddSwatch(borderHex,405,310,Color.FromArgb(92,166,183));
-        LabelAt("02  /  CUSTOM DOCK",20,359,530,25,true);
-        Pill("Layout & icons",20,390,255,41,showModules);
-        Pill("Color & glass",285,390,265,41,showDockAppearance);
-        LabelAt("03  /  WINDOWS TASKBAR (OPTIONAL)",20,447,530,25,true);
-        taskbarHide=Pill("Automatic hiding",20,477,304,41,delegate{ToggleTaskbar(false);});
-        taskbarAdmin=Pill("Toggle via admin (UAC)",334,477,216,41,delegate{ToggleTaskbar(true);});
-        LabelAt("Native bar remains recoverable. The admin helper changes only auto-hide.",20,523,530,37,true);
-        state=LabelAt("",20,559,530,38,true);
-        Pill("Reset panel",20,605,170,40,delegate{Fill(new AppearanceSettings());state.Text="Defaults selected; apply to save.";});
-        Pill("Save & apply",200,605,350,40,Save,true);
+        state=LabelAt("Changes are saved automatically.",20,354,530,36,true);
+        Pill("Reset panel",20,398,170,40,delegate{Fill(new AppearanceSettings());ScheduleSave();});
+        Pill("Done",200,398,350,40,delegate{if(dirty)Save();Dismiss();},true);
         Fill(settings);
-        RefreshStatus(); Activated+=delegate{RefreshStatus();};
+        int refresh=DisplayCadence.RefreshRate(Screen.PrimaryScreen);hz.Text=String.Format("Display · {0} Hz / animation {0} FPS",refresh);
+        ready=true;backgroundHex.TextChanged+=delegate{ScheduleSave();};borderHex.TextChanged+=delegate{ScheduleSave();};
+        autosave.Tick+=delegate{autosave.Stop();if(dirty)Save();};
+        FormClosing+=delegate{if(dirty)Save();autosave.Stop();};
+        Disposed+=delegate{autosave.Dispose();};
     }
+    private void ScheduleSave(){if(!ready)return;dirty=true;autosave.Stop();autosave.Start();}
     private TextBox HexField(int x,int y) {
         var container=new Panel{BackColor=PillButton.Surface};
         container.SetBounds(x,y,108,34);
@@ -144,30 +180,75 @@ internal sealed class AppearanceDialog : PillWindow {
         for(int i=0;i<3;i++)positions[i].Selected=i==position;
         radiusSlider.Value=radius;opacitySlider.Value=opacity;radiusValue.Text=radius+" px";opacityValue.Text=opacity+"%";
         topHide.Text="Panel auto-hide: "+(hide?"ON":"OFF");topHide.Selected=hide;
-        glassButton.Text=!glass?"Glass: OFF":nativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=glass;
+        glassButton.Text=!glass?"Glass: OFF":nativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=glass;ScheduleSave();
     }
     private void Save() {
         Color bg,line;
         if(!ParseHex(backgroundHex.Text,out bg)||!ParseHex(borderHex.Text,out line)){state.Text="Use a color in #RRGGBB format.";return;}
         if(bg.GetBrightness()>0.45f){state.Text="Choose a darker background for readable white labels.";return;}
-        var settings=new AppearanceSettings{Alignment=position,Radius=radius,Opacity=opacity,AutoHide=hide,Glass=glass,NativeAcrylic=nativeAcrylic,Background=bg,Border=line};
-        if(!settings.Save()){state.Text="Unable to save settings to LocalAppData.";return;}
-        apply(settings);state.Text=!glass?"Saved and applied.":nativeAcrylic?"Windows Acrylic uses OS corner radius.":"Pill shape: exact corners, tinted fallback if needed.";
+        var settings=current().Copy();settings.Alignment=position;settings.Radius=radius;settings.Opacity=opacity;settings.AutoHide=hide;settings.Glass=glass;settings.NativeAcrylic=nativeAcrylic;settings.Background=bg;settings.Border=line;
+        if(!settings.Save()){state.Text="Unable to save settings to profile.";return;}
+        dirty=false;apply(settings);state.Text=!glass?"Saved and applied.":nativeAcrylic?"Windows Acrylic uses OS corner radius.":"Pill shape: exact corners, tinted fallback if needed.";
     }
-    private void RefreshStatus() {
-        bool? hidden=WindowsTaskbar.IsHidden();
-        taskbarHide.Text=hidden.HasValue?"Windows taskbar auto-hide: "+(hidden.Value?"ON":"OFF"):"Windows taskbar unavailable";
-        taskbarHide.Selected=hidden==true;taskbarHide.Enabled=hidden.HasValue;taskbarAdmin.Enabled=hidden.HasValue;
-        int refresh=DisplayCadence.RefreshRate(Screen.PrimaryScreen);
-        hz.Text=String.Format("Display  ·  {0} Hz   /   animation target {0} FPS",refresh);
+}
+
+internal sealed class SettingsPreview : Control {
+    readonly int kind;readonly Func<bool> enabled;
+    internal SettingsPreview(int kind,Func<bool> enabled){this.kind=kind;this.enabled=enabled;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);BackColor=PillButton.Ink;}
+    static void Shape(Graphics g,RectangleF r,float radius,Color fill,Color edge){using(var path=Island.Round(r,radius)){using(var brush=new SolidBrush(fill))g.FillPath(brush,path);using(var pen=new Pen(edge,1))g.DrawPath(pen,path);}}
+    protected override void OnPaint(PaintEventArgs e){
+        base.OnPaint(e);var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        float w=Width,h=Height;if(w<10||h<10)return;
+        var screen=new RectangleF(1,1,w-2,h-2);
+        using(var path=Island.Round(screen,12))using(var b=new LinearGradientBrush(screen,Color.FromArgb(52,42,80),Color.FromArgb(29,35,48),28f))g.FillPath(b,path);
+        var dark=Color.FromArgb(220,18,18,24);var edge=Color.FromArgb(125,181,173,205);var accent=Color.FromArgb(200,185,158,255);
+        Shape(g,new RectangleF(w*.16f,h*.24f,w*.68f,h*.49f),8,Color.FromArgb(62,59,76),Color.FromArgb(70,115,110,135));
+        float y=kind==0?7:h-19;
+        bool on=enabled();
+        if(kind==1&&!on){Shape(g,new RectangleF(5,y,w-10,13),2,dark,edge);}
+        else if(kind==1){Shape(g,new RectangleF(w*.17f,y,w*.52f,13),6.5f,dark,edge);Shape(g,new RectangleF(w*.76f,y,w*.19f,13),6.5f,dark,edge);}
+        else {Shape(g,new RectangleF(w*.17f,y,w*.66f,14),7,dark,edge);if(kind==2){Shape(g,new RectangleF(9,8,w*.17f,12),6,dark,edge);Shape(g,new RectangleF(w*.78f,8,w*.17f,12),6,dark,edge);}}
+        if(kind!=2||on)for(int n=0;n<5;n++)Shape(g,new RectangleF(w*.25f+n*w*.075f,y+4,6,6),2,n%2==0?accent:Color.FromArgb(145,155,185,200),Color.Transparent);
     }
-    private void ToggleTaskbar(bool elevate) {
-        bool? before=WindowsTaskbar.IsHidden();
-        try{
-            if(!before.HasValue||!(elevate?WindowsTaskbar.SetAutoHideWithAdmin(!before.Value):WindowsTaskbar.SetAutoHide(!before.Value)))state.Text="Windows did not confirm the requested state.";
-            else state.Text="Windows taskbar updated.";
-        }catch(System.ComponentModel.Win32Exception){state.Text="Administrator request cancelled or unavailable.";}
-        catch(InvalidOperationException){state.Text="Administrator helper could not be started.";}
-        RefreshStatus();
+}
+
+internal sealed class SettingsCenter : PillWindow {
+    readonly Action refresh;
+    internal SettingsCenter(Func<AppearanceSettings> theme,Action editTop,Func<bool> modulesEnabled,Action toggleModules,Action editModules,Action editDock,Func<bool> nativeEnabled,Action toggleNative,Action toggleTop,Action toggleFullscreen,Action editTranslator,Action editTyper,Action checkUpdates):base("upyay · Settings",new Size(520,700)){
+        ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
+        var work=Screen.PrimaryScreen.WorkingArea;Location=new Point(work.Left+12,Math.Max(work.Top+8,work.Top+(work.Height-Height)/2));
+        BackColor=theme().Background;var title=LabelAt("upyay  /  Settings",22,13,425,42);title.Font=new Font(Font.FontFamily,18,FontStyle.Bold);
+        LabelAt("01  /  DESKTOP APPEARANCE",22,59,475,23,true);
+        var top=new SettingsPreview(0,()=>true);top.SetBounds(22,87,224,78);Controls.Add(top);
+        var bottom=new SettingsPreview(1,nativeEnabled);bottom.SetBounds(264,87,234,78);Controls.Add(bottom);
+        Pill("Top panel",22,174,224,36,editTop);
+        PillButton native=null;native=Pill("",264,174,234,36,delegate{toggleNative();RefreshCards();});
+        LabelAt("02  /  FLOATING MODULES",22,223,476,25,true);
+        var floating=new SettingsPreview(2,modulesEnabled);floating.SetBounds(22,253,224,74);Controls.Add(floating);
+        PillButton floatingButton=null;floatingButton=Pill("",264,253,234,34,delegate{toggleModules();RefreshCards();});
+        Pill("Layout & individual styles",264,292,234,35,editModules);
+        Pill("Floating colors & glass",22,337,476,36,editDock);
+        LabelAt("03  /  BEHAVIOR",22,385,476,24,true);
+        PillButton onTop=null,full=null;
+        onTop=Pill("",22,413,224,37,delegate{toggleTop();RefreshCards();});
+        full=Pill("",264,413,234,37,delegate{toggleFullscreen();RefreshCards();});
+        PillButton nativeHide=null;nativeHide=Pill("",22,458,476,36,delegate{bool? before=WindowsTaskbar.IsHidden();if(before.HasValue&&!WindowsTaskbar.SetAutoHide(!before.Value))PillNotice.Show("Taskbar","Windows did not confirm the requested state.");RefreshCards();});
+        LabelAt("04  /  UTILITIES",22,508,476,24,true);
+        Pill("Translator",22,538,224,37,editTranslator);Pill("Live Typer / T9",264,538,234,37,editTyper);
+        Pill("Check for updates",22,584,476,36,checkUpdates);
+        LabelAt(ProfileStorage.Portable?"Saved automatically · settings folder beside upyay.exe":"Profile saved in LocalAppData · installation folder is not writable",22,632,476,48,true);
+        refresh=delegate{
+            native.Text=nativeEnabled()?"Native bottom dock: ON":"Native bottom dock: OFF";native.Selected=nativeEnabled();
+            floatingButton.Text=modulesEnabled()?"Floating modules: ON":"Floating modules: OFF";floatingButton.Selected=modulesEnabled();
+            onTop.Text="Always on top: "+(theme().AlwaysOnTop?"ON":"OFF");onTop.Selected=theme().AlwaysOnTop;
+            full.Text="Hide in fullscreen: "+(theme().FullscreenHide?"ON":"OFF");full.Selected=theme().FullscreenHide;
+            bool? hide=WindowsTaskbar.IsHidden();nativeHide.Text="Windows taskbar auto-hide: "+(!hide.HasValue?"Unavailable":hide.Value?"ON":"OFF");nativeHide.Selected=hide==true;nativeHide.Enabled=hide.HasValue;
+            bottom.Invalidate();floating.Invalidate();
+        };
+        RefreshCards();Activated+=delegate{RefreshCards();};
     }
+    internal void RefreshCards(){if(refresh!=null)refresh();}
+    protected override int EntryOffset{get{return 0;}}
+    protected override int EntryOffsetX{get{return -Width-16;}}
+    protected override int EntryDuration{get{return 340;}}
 }

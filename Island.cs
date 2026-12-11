@@ -125,7 +125,8 @@ internal sealed class Island : Form
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        TopMost = true;
+        TopMost = appearance.AlwaysOnTop;
+        fullscreenHide=appearance.FullscreenHide;
         BackColor = Color.FromArgb(10,10,10);
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.None;
@@ -142,7 +143,7 @@ internal sealed class Island : Form
         tray.Visible = true;
         frames=new FramePump(this,TickFrame);
         modules=new DockManager(this,scale);
-        Shown+=delegate{modules.Start();};
+        Shown+=delegate{modules.Start();if(appearance.NativeTaskbar)nativeTaskbar.Toggle();nativePreferenceReady=true;SyncNativePreference();};
         refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen);
         tray.MouseUp += delegate(object s, MouseEventArgs e) {
             if(e.Button==MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
@@ -150,7 +151,6 @@ internal sealed class Island : Form
                 manuallyHidden = false;
                 hoverUntil = clock.ElapsedMilliseconds + 1800;
                 TickFrame();
-                ShowAppearance();
             }
         };
         MouseDown += delegate(object s,MouseEventArgs e) {
@@ -236,22 +236,13 @@ internal sealed class Island : Form
     {
         if(popup != null) { popup.Dismiss(); return; }
         popup = new IslandMenu(scale, ownedIcon);
-        popup.Add("Control center", false, ShowAppearance);
-        popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
-        popup.Add("Native taskbar style (experimental)",nativeTaskbar.Enabled,nativeTaskbar.Toggle);
         popup.Add(availableUpdate!=null?"Update available · #"+availableUpdate.RunNumber:"Check for updates",availableUpdate!=null,CheckForUpdates);
         popup.Add("Translator · Ctrl+Alt+T",false,ShowTranslator);
         popup.Add("Live Typer / T9 · Ctrl+Alt+Y",false,ShowTyper);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
             manuallyHidden = false; hoverUntil = clock.ElapsedMilliseconds + 1200; Toggle();
         });
-        popup.Add("Auto-hide at top edge", edgeHide, delegate {
-            edgeHide = !edgeHide; appearance.AutoHide=edgeHide; if(!appearance.Save()) PillNotice.Show("Settings","Could not save your panel preferences."); manuallyHidden = false;
-            hoverUntil = clock.ElapsedMilliseconds + 800;
-        });
-        popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; modules.ApplyTopMost(TopMost); SyncGlass(); });
         popup.Add("Workspace", false, ShowWorkspace);
-        popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; if(!fullscreenHide){modules.SetFullscreen(false);nativeTaskbar.SetFullscreen(false);} });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
             if(!manuallyHidden) hoverUntil = clock.ElapsedMilliseconds + 1600;
@@ -289,7 +280,7 @@ internal sealed class Island : Form
                 panel=new QuickPanel("Translation",new Size(340,234),at);
                 var p=panel;
                 p.LabelAt("Online translation · Local T9",20,59,300,25,true);
-                p.Pill("Translator & Live Select settings",20,92,300,40,delegate{p.Close();ShowTranslator();});
+                p.Pill("Open translator & Live Select",20,92,300,40,delegate{p.Close();ShowTranslator();});
                 p.Pill("Live Typer / T9",20,139,300,40,delegate{p.Close();ShowTyper();},true);
                 p.LabelAt("Ctrl+Alt+T  ·  Ctrl+Alt+Y",20,187,300,30,true);break;
         }
@@ -300,7 +291,7 @@ internal sealed class Island : Form
     private void ShowWorkspace()
     {
         if(workspace == null || workspace.IsDisposed) {
-            workspace = new VioletOS.Desktop(ShowAppearance);
+            workspace = new VioletOS.Desktop(null);
             workspace.FormClosed += delegate { workspace = null; };
             workspace.Show();
         }
@@ -348,14 +339,20 @@ internal sealed class Island : Form
         }catch(Exception){PillNotice.Show("Live Typer","Unable to open the composer.");}
         finally{typerOpening=false;}
     }
-    private bool settingsOpen;
-    private void ShowAppearance()
-    {
-        if(settingsOpen) return;
-        settingsOpen=true;
-        try { using(var dialog = new AppearanceDialog(appearance, ApplyAppearance,modules.ShowSettings,modules.ShowDockAppearance)) dialog.ShowDialog(); }
-        finally { settingsOpen=false; }
+    private SettingsCenter settingsCenter;
+    private bool nativePreferenceReady;
+    private bool settingsOpen{get{return settingsCenter!=null&&!settingsCenter.IsDisposed;}}
+    private void SaveProfile(){if(!appearance.Save())PillNotice.Show("Settings","Could not save your profile.");}
+    private void SyncNativePreference(){if(!nativePreferenceReady)return;if(appearance.NativeTaskbar!=nativeTaskbar.Enabled){appearance.NativeTaskbar=nativeTaskbar.Enabled;SaveProfile();if(settingsOpen)settingsCenter.RefreshCards();}}
+    private void ToggleNativeStyle(){nativeTaskbar.Toggle();SyncNativePreference();}
+    private void ToggleAlwaysOnTop(){TopMost=!TopMost;appearance.AlwaysOnTop=TopMost;modules.ApplyTopMost(TopMost);SyncGlass();SaveProfile();}
+    private void ToggleFullscreenPreference(){fullscreenHide=!fullscreenHide;appearance.FullscreenHide=fullscreenHide;fullscreen=false;if(!fullscreenHide){modules.SetFullscreen(false);nativeTaskbar.SetFullscreen(false);}SaveProfile();}
+    private void ShowAppearance(){
+        if(settingsOpen){settingsCenter.Dismiss();return;}
+        var center=new SettingsCenter(()=>appearance,delegate{using(var dialog=new AppearanceDialog(()=>appearance,ApplyAppearance))dialog.ShowDialog(centerOwner());},()=>modules.Enabled,modules.Toggle,modules.ShowSettings,modules.ShowDockAppearance,()=>nativeTaskbar.Enabled,ToggleNativeStyle,ToggleAlwaysOnTop,ToggleFullscreenPreference,ShowTranslator,ShowTyper,CheckForUpdates);
+        settingsCenter=center;center.FormClosed+=delegate{if(settingsCenter==center)settingsCenter=null;};RevealForDock();center.Show();center.Activate();
     }
+    private Form centerOwner(){return settingsCenter;}
     private int CompositeLeft(Rectangle screen,int total,int leftWing){
         int coreWidth=(int)Math.Round(LogicalWidth*scale),w=(int)Math.Round(total*scale),margin=(int)Math.Round(16*scale);
         int coreLeft=appearance.Alignment==0?screen.Left+margin:appearance.Alignment==2?screen.Right-coreWidth-margin:screen.Left+(screen.Width-coreWidth)/2;
@@ -470,7 +467,7 @@ internal sealed class Island : Form
         double dt = Math.Max(1,Math.Min(100,now-lastFrame));
         lastFrame = now;
         if(clockState.Expired()){System.Media.SystemSounds.Asterisk.Play();tray.ShowBalloonTip(3500,"upyay timer","Time is up.",ToolTipIcon.Info);}
-        if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();nativeTaskbar.Tick();TickUpdates(now);refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
+        if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();nativeTaskbar.Tick();SyncNativePreference();TickUpdates(now);refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
         if(now-lastFullscreenCheck>=150) {
             bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous){modules.SetFullscreen(fullscreen);nativeTaskbar.SetFullscreen(fullscreen);}
             IntPtr fg=GetForegroundWindow();
@@ -685,6 +682,7 @@ internal sealed class Island : Form
             if(popup!=null) { popup.Close(); popup=null; }
             if(quickPanel!=null){quickPanel.Close();quickPanel=null;}
             if(updatePanel!=null){updatePanel.Close();updatePanel=null;}
+            if(settingsOpen)settingsCenter.Close();
             nativeTaskbar.Dispose();
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
