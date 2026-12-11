@@ -34,6 +34,9 @@ internal static class NativeTaskbarLayout {
     internal static bool IsFullRegion(Rectangle original,Size bar){
         return original.Width>0&&original.Height>0&&Math.Abs((long)original.Left)<=2&&Math.Abs((long)original.Top)<=2&&Math.Abs((long)original.Right-bar.Width)<=2&&Math.Abs((long)original.Bottom-bar.Height)<=2;
     }
+    internal const int RimPadding=4;
+    internal static Rectangle RimSurface(Rectangle bar){bar.Inflate(RimPadding,RimPadding);return bar;}
+    internal static RectangleF RimOutline(Rectangle r){return new RectangleF(r.X+RimPadding+.5f,r.Y+RimPadding+.5f,r.Width-1f,r.Height-1f);}
     static Rectangle Expand(int left,int right,Rectangle bar,int pad){
         int x=Math.Max(0,left-pad),end=Math.Min(bar.Width,right+pad);
         return new Rectangle(x,0,end-x,bar.Height);
@@ -283,7 +286,7 @@ internal sealed class NativeTaskbarRim : Form {
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x20|0x80|0x08000000;return p;}}
     internal void Display(Rectangle bar,List<Rectangle> regions,Color color){
-        if(failed)return;rimColor=color;outlines=new List<Rectangle>(regions);Bounds=bar;
+        if(failed)return;rimColor=color;outlines=new List<Rectangle>(regions);Bounds=NativeTaskbarLayout.RimSurface(bar);
         if(layer==null){layer=new GlassLayer(this,delegate{});layer.Configure(true,100,false,false);}
         if(!Visible||fading){fading=false;Show();byte from=alpha;UiMotion.Begin(this,this,280,t=>{alpha=(byte)Math.Round(UiMotion.Mix(from,255,UiMotion.Out(t)));Render();});}
         else Render();
@@ -295,10 +298,18 @@ internal sealed class NativeTaskbarRim : Form {
         layer.Present(delegate(Graphics g){
             g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
             foreach(var r in outlines){
-                var rect=new RectangleF(r.X+1.0f,r.Y+1.0f,r.Width-2f,r.Height-2f);
+                var rect=NativeTaskbarLayout.RimOutline(r);
                 if(rect.Width<4||rect.Height<4)continue;
-                using(var path=Island.Round(rect,rect.Height/2f))
-                    GlassSurface.PaintOptics(g,path,rect,rimColor,.58f);
+                // Match the native silhouette rather than drawing a second inset capsule.
+                // The feather straddles the binary GDI boundary and extends outside it.
+                using(var path=Island.Round(rect,rect.Height/2f)){
+                    using(var pen=new Pen(Color.FromArgb(22,16,16,19),5f){LineJoin=LineJoin.Round})g.DrawPath(pen,path);
+                    using(var pen=new Pen(Color.FromArgb(48,24,24,28),3f){LineJoin=LineJoin.Round})g.DrawPath(pen,path);
+                    using(var pen=new Pen(Color.FromArgb(100,38,38,42),1.6f){LineJoin=LineJoin.Round})g.DrawPath(pen,path);
+                    Color highlight=Color.FromArgb((rimColor.R+2*255)/3,(rimColor.G+2*255)/3,(rimColor.B+2*255)/3);
+                    using(var brush=new LinearGradientBrush(rect,Color.FromArgb(88,highlight),Color.FromArgb(18,highlight),90f))
+                    using(var pen=new Pen(brush,.85f){LineJoin=LineJoin.Round})g.DrawPath(pen,path);
+                }
             }
         },alpha);
     }
