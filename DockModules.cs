@@ -172,6 +172,7 @@ internal sealed class DockManager : IDisposable {
     private DockItem activeDrag;
     private DockItem hoveredAppItem;
     private int hoveredApp=-1;
+    readonly double[] appHoverMotion=new double[DockAppLayout.Limit+1];readonly object appMotionKey=new object();
     private string layoutStamp;
     private readonly HashSet<DockFloat> animating=new HashSet<DockFloat>();
     private FramePump motionPump;
@@ -373,8 +374,13 @@ internal sealed class DockManager : IDisposable {
     internal void ForegroundChanged(){var m=Items[(int)DockKind.Apps];if(m.Window!=null&&m.Window.Visible)m.Window.Invalidate();}
     private bool PointerHeld(){if(host.DockPointerHeld||Dragging||animating.Count>0)return true;foreach(var m in Items)if(m.Window!=null&&m.Window.PointerHeld)return true;return false;}
     internal void HoverAttached(PointF p){var item=HitAttached(p);if(item!=null&&item.Kind==DockKind.Apps)Hover(item,p.X-AttachedRect(item).X);else ClearHover(null);}
-    internal void Hover(DockItem item,float x){if(item.Kind!=DockKind.Apps)return;int n=DockAppLayout.Hit(x,apps.Apps.Count,item.Width);if(n==hoveredApp&&hoveredAppItem==item)return;hoveredAppItem=item;hoveredApp=n;InvalidateApp(item);}
-    internal void ClearHover(DockItem item){if(hoveredAppItem==null||(item!=null&&item!=hoveredAppItem))return;var old=hoveredAppItem;hoveredAppItem=null;hoveredApp=-1;InvalidateApp(old);}
+    internal void Hover(DockItem item,float x){if(item.Kind!=DockKind.Apps)return;int n=DockAppLayout.Hit(x,apps.Apps.Count,item.Width);if(n==hoveredApp&&hoveredAppItem==item)return;hoveredAppItem=item;hoveredApp=n;AnimateAppHover(item,n);}
+    internal void ClearHover(DockItem item){if(hoveredAppItem==null||(item!=null&&item!=hoveredAppItem))return;var old=hoveredAppItem;hoveredAppItem=null;hoveredApp=-1;AnimateAppHover(old,-1);}
+    void AnimateAppHover(DockItem item,int target){
+        var from=(double[])appHoverMotion.Clone();Control owner=item.Side!=0?(Control)host:item.Window;
+        if(owner==null){Array.Clear(appHoverMotion,0,appHoverMotion.Length);return;}
+        UiMotion.Begin(owner,appMotionKey,155,t=>{double u=UiMotion.Out(t);for(int j=0;j<appHoverMotion.Length;j++)appHoverMotion[j]=UiMotion.Mix(from[j],j==target?1:0,u);InvalidateApp(item);});
+    }
     private void InvalidateApp(DockItem item){if(item.Side!=0)host.Invalidate();else if(item.Window!=null&&item.Window.Visible)item.Window.Invalidate();}
     internal void Refresh(){
         if(!enabled)return;
@@ -503,11 +509,11 @@ internal sealed class DockManager : IDisposable {
             for(int i=0;i<DockAppLayout.Slots(apps.Apps.Count);i++){
                 float center=DockAppLayout.Center(i,apps.Apps.Count,width),slotWidth=DockAppLayout.Slot*ratio;
                 bool overflow=i>=count,active=!overflow&&apps.Apps[i].Windows.Exists(v=>v.Handle==foreground);
-                bool hovered=hoveredAppItem==item&&hoveredApp==i;
-                if(active||hovered)Bubble(g,new RectangleF(center-slotWidth/2+2,5,slotWidth-4,44),Color.FromArgb(active?55:33,255,255,255));
+                float hover=(float)appHoverMotion[i];
+                if(active||hover>.005f)Bubble(g,new RectangleF(center-slotWidth/2+2,5,slotWidth-4,44),Color.FromArgb(Math.Min(86,(active?50:0)+(int)(hover*36)),255,255,255));
                 if(overflow){SystemGlyph.Draw(g,SystemGlyph.More,center,27,19,10,white);continue;}
-                var app=apps.Apps[i];float size=Math.Min(30*profile.IconPercent/100f,Math.Min(36,slotWidth-6));
-                g.DrawImage(app.Icon,new RectangleF(center-size/2,23-size/2,size,size),new RectangleF(0,0,app.Icon.Width,app.Icon.Height),GraphicsUnit.Pixel);
+                var app=apps.Apps[i];float size=Math.Min(30*profile.IconPercent/100f+hover*4,Math.Min(38,slotWidth-4));
+                g.DrawImage(app.Icon,new RectangleF(center-size/2,23-size/2-hover*1.5f,size,size),new RectangleF(0,0,app.Icon.Width,app.Icon.Height),GraphicsUnit.Pixel);
                 float indicator=active?17:app.Windows.Count>1?10:4;
                 if(profile.ShowIndicators)Bubble(g,new RectangleF(center-indicator/2,43,indicator,active?3:2.5f),active?white:Color.FromArgb(195,195,200));
             }break;
@@ -558,7 +564,7 @@ internal sealed class DockManager : IDisposable {
             if(dialog.ShowDialog()==DialogResult.OK&&target!=IntPtr.Zero)OpenApps.Activate(target);
         }
     }
-    public void Dispose(){if(disposed)return;disposed=true;StopMotion();foreach(var m in Items)if(m.Window!=null)m.Window.Dispose();apps.Dispose();text.Dispose();tiny.Dispose();}
+    public void Dispose(){if(disposed)return;disposed=true;UiMotion.Cancel(appMotionKey);StopMotion();foreach(var m in Items)if(m.Window!=null)m.Window.Dispose();apps.Dispose();text.Dispose();tiny.Dispose();}
 }
 
 internal sealed class DockFloat:Form {

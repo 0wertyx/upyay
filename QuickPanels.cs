@@ -125,13 +125,13 @@ internal sealed class ClockState {
     internal static string Read(DateTime date){try{return File.ReadAllText(PathFor(date));}catch{return "";}}
     internal static bool Save(DateTime date,string note){try{Directory.CreateDirectory(Folder);File.WriteAllText(PathFor(date),note);return true;}catch{return false;}}
 }
-// One native flyout HWND. The separate backdrop/foreground pair was prone
-// to appearing in different frames when the compositor moved or showed them.
+// A stable, tinted flyout: a single buffered window with one alpha value.
+// Never put a DWM-extended acrylic frame beneath opaque WinForms children;
+// the latter are the black rectangular artifacts seen on Windows 11.
 internal class QuickPanel:PillWindow {
     AppearanceSettings skin;
     Rectangle anchor;
-    IntPtr materialHandle;
-    bool nativeGlass,materialRequested,opened,closing,placing;
+    bool opened,closing,placing;
     internal QuickPanel(string name,Size size,Point point):base(name,size){
         TopMost=true;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
         var caption=LabelAt(name.ToUpperInvariant(),20,9,size.Width-40,35,true);
@@ -140,7 +140,7 @@ internal class QuickPanel:PillWindow {
         Attach(new Rectangle(point.X,point.Y,1,1),AppearanceSettings.Load());
         Deactivate+=delegate{
             if(!opened||closing||IsDisposed)return;
-            try{BeginInvoke((Action)delegate{if(!IsDisposed&&Visible&&!ContainsFocus&&Form.ActiveForm!=this)Close();});}catch(InvalidOperationException){}
+            try{BeginInvoke((Action)delegate{if(!IsDisposed&&Visible&&!ContainsFocus&&Form.ActiveForm!=this)Dismiss();});}catch(InvalidOperationException){}
         };
         FormClosing+=delegate{closing=true;};
     }
@@ -156,38 +156,17 @@ internal class QuickPanel:PillWindow {
     }
     internal void Attach(Rectangle source,AppearanceSettings theme){
         anchor=source;skin=theme.Copy();
-        // DWM material is on the form itself. Never change uniform alpha or
-        // move a separate HWND while showing/closing this menu.
-        if(!nativeGlass)BackColor=skin.Background;
-        Reposition();ApplyWindowShape();ConfigureMaterial();
+        BackColor=skin.Background;Reposition();ApplyWindowShape();
     }
     protected override float WindowRadius{get{return skin==null?27:skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;}}
+    protected override double RestOpacity{get{return skin==null ? .94 : skin.Glass ? Math.Max(.83,Math.Min(.94,.78+skin.Opacity*.0016)):.98;}}
+    protected override int EntryOffset{get{return anchor.IsEmpty?-12:Place(anchor,Size,Screen.FromRectangle(anchor).WorkingArea).Top>=anchor.Bottom?-14:14;}}
     void Reposition(){
         if(placing||skin==null||anchor.IsEmpty)return;
         placing=true;try{Rectangle dest=Place(anchor,Size,Screen.FromRectangle(anchor).WorkingArea);if(Location!=dest.Location)Location=dest.Location;}finally{placing=false;}
     }
-    void ConfigureMaterial(){
-        if(skin==null||!IsHandleCreated||IsDisposed)return;
-        IntPtr hwnd=Handle;bool requested=skin.Glass;
-        if(hwnd!=materialHandle||requested!=materialRequested){
-            materialHandle=hwnd;materialRequested=requested;
-            nativeGlass=requested&&GlassEffect.TryBackdrop(hwnd);
-            if(!nativeGlass)GlassEffect.ResetBackdrop(hwnd);
-        }
-        Color target=nativeGlass?Color.Black:skin.Background;
-        if(BackColor!=target)BackColor=target;
-    }
-    protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.Style|=0x00040000;return cp;}}
-    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);ConfigureMaterial();}
-    protected override void OnHandleDestroyed(EventArgs e){materialHandle=IntPtr.Zero;nativeGlass=false;base.OnHandleDestroyed(e);}
     protected override void OnShown(EventArgs e){opened=true;base.OnShown(e);}
     protected override void OnResize(EventArgs e){base.OnResize(e);Reposition();}
-    protected override void OnPaintBackground(PaintEventArgs e){if(nativeGlass)GlassEffect.Clear(e.Graphics,ClientRectangle);else base.OnPaintBackground(e);}
-    protected override void WndProc(ref Message m){
-        if(m.Msg==0x83){m.Result=IntPtr.Zero;return;}
-        base.WndProc(ref m);
-        if(m.Msg==0x84){long h=m.Result.ToInt64();if(h>=10&&h<=17)m.Result=new IntPtr(1);}
-    }
     protected override void OnPaint(PaintEventArgs e){
         if(Width<3||Height<3)return;var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         Color rim=skin==null?PillButton.Edge:skin.Border;
@@ -195,10 +174,10 @@ internal class QuickPanel:PillWindow {
         using(var path=Island.Round(rect,Math.Min(WindowRadius,Height/2f)))
         using(var brush=new LinearGradientBrush(rect,Color.FromArgb(210,GlassEffect.Rim(rim)),Color.FromArgb(95,rim),90f))
         using(var pen=new Pen(brush,1.1f))g.DrawPath(pen,path);
-        if(Width>44&&Height>53)using(var pen=new Pen(Color.FromArgb(52,255,255,255)))g.DrawLine(pen,20,49,Width-20,49);
+        if(Width>44&&Height>53)using(var pen=new Pen(Color.FromArgb(42,255,255,255)))g.DrawLine(pen,20,49,Width-20,49);
     }
     internal TextBox Field(int x,int y,int w,int h,string text,bool multiline=false){
-        var field=new PillTextBox{BorderStyle=BorderStyle.None,BackColor=Color.FromArgb(34,34,39),ForeColor=PillButton.White,Font=new Font("Segoe UI",11),Text=text,Multiline=multiline,MaxLength=8000};
+        var field=new PillTextBox{BorderStyle=BorderStyle.None,BackColor=UiMotion.Mix(BackColor,Color.White,.055),ForeColor=PillButton.White,Font=new Font("Segoe UI",11),Text=text,Multiline=multiline,MaxLength=8000};
         if(multiline)field.Attach(this,x,y,w,h);else{field.SetBounds(x,y,w,h);Controls.Add(field);}return field;
     }
 }
@@ -222,10 +201,10 @@ internal sealed class SoundPanel:QuickPanel {
     readonly List<AudioControls.Session> sessions=new List<AudioControls.Session>();
     readonly Label state,master;readonly PillSlider volume;
     readonly Label[] names=new Label[5],percents=new Label[5];readonly PillSlider[] sliders=new PillSlider[5];
-    int page;bool expanded;
+    int page;bool expanded;readonly object mixerMotion=new object();
     internal SoundPanel(Point anchor,Action changed):base("Volume",new Size(360,157),anchor){
         int n=AudioControls.GetMaster();master=LabelAt(n<0?"—":n+"%",284,61,55,33);volume=Slider(20,61,260,33,0,100,Math.Max(0,n),v=>{if(AudioControls.SetMaster(v)){master.Text=v+"%";changed();}});volume.Enabled=n>=0;
-        var expand=Pill("⌄  Application mixer",20,103,320,36,delegate{expanded=!expanded;ClientSize=new Size(360,expanded?451:157);RefreshRows();});
+        var expand=Pill("⌄  Application mixer",20,103,320,36,delegate{expanded=!expanded;int from=ClientSize.Height,to=expanded?451:157;RefreshRows();UiMotion.Begin(this,mixerMotion,230,t=>{int height=(int)Math.Round(UiMotion.Mix(from,to,UiMotion.Out(t)));if(ClientSize.Height!=height)ClientSize=new Size(360,height);});});
         state=LabelAt("",20,147,320,24,true);for(int i=0;i<names.Length;i++){int index=i;names[i]=LabelAt("",20,176+i*45,125,34);percents[i]=LabelAt("",293,176+i*45,47,34);
             sliders[i]=Slider(147,176+i*45,143,34,0,100,0,v=>{int pos=page*5+index;if(pos<sessions.Count&&sessions[pos].Set(v))percents[index].Text=v+"%";});
         }
@@ -234,7 +213,7 @@ internal sealed class SoundPanel:QuickPanel {
     }
     void Reload(){foreach(var s in sessions)s.Dispose();sessions.Clear();sessions.AddRange(AudioControls.Sessions());page=0;RefreshRows();}
     void RefreshRows(){state.Visible=expanded;state.Text=sessions.Count==0?"No audio sessions on default output":sessions.Count+" sessions · page "+(page+1);for(int i=0;i<names.Length;i++){int pos=page*5+i;bool show=expanded&&pos<sessions.Count;names[i].Visible=percents[i].Visible=sliders[i].Visible=show;if(show){names[i].Text=sessions[pos].Name;percents[i].Text=sessions[pos].Percent+"%";sliders[i].Value=sessions[pos].Percent;}}}
-    protected override void Dispose(bool disposing){if(disposing)foreach(var s in sessions)s.Dispose();base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){UiMotion.Cancel(mixerMotion);foreach(var s in sessions)s.Dispose();}base.Dispose(disposing);}
 }
 internal sealed class CalendarPanel:QuickPanel {
     readonly ClockState state;readonly Label clock,month,noteDate,timerStatus;readonly TextBox note,minutes;readonly PillButton[] days=new PillButton[42];readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=250};

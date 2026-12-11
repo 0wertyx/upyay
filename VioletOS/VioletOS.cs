@@ -114,6 +114,24 @@ namespace VioletOS {
             var countdown=new ClockState{Deadline=DateTime.UtcNow.AddSeconds(-1)};if(!countdown.Expired()||countdown.Deadline.HasValue)return 54;
             var belowDock=QuickPanel.Place(new Rectangle(960,8,72,54),new Size(400,430),new Rectangle(0,0,1920,1080));if(belowDock.Top!=65||belowDock.Left!=796)return 55;
             var aboveDock=QuickPanel.Place(new Rectangle(1880,1010,40,54),new Size(360,157),new Rectangle(0,0,1920,1080));if(aboveDock.Bottom!=1007||aboveDock.Right!=1920)return 56;
+            if(UiMotion.Out(0)!=0||UiMotion.Out(1)!=1||UiMotion.In(0)!=0||UiMotion.In(1)!=1)return 57;
+            if(UiMotion.Out(.5)<=.5||UiMotion.In(.5)>=.5||UiMotion.Mix(10,20,.5)!=15)return 58;
+            var mixedColor=UiMotion.Mix(Color.Black,Color.White,.5);if(mixedColor.R!=128||mixedColor.G!=128||mixedColor.B!=128)return 59;
+            if(Environment.UserInteractive){
+                using(var window=new PillWindow("Animation smoke test",new Size(260,120))){
+                    window.ShowInTaskbar=false;window.StartPosition=FormStartPosition.Manual;window.Location=new Point(80,80);
+                    window.Pill("Test",20,20,110,35,delegate{});window.Show();
+                    int frames=0;bool finished=false;var key=new object();
+                    UiMotion.Begin(window,key,160,t=>{frames++;},delegate{finished=true;});
+                    var wait=Stopwatch.StartNew();
+                    while((!finished||window.Opacity<.96)&&wait.ElapsedMilliseconds<2500){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                    UiMotion.Cancel(key);
+                    if(!finished||frames<2||window.Opacity<.96)return 60;
+                    window.Dismiss();wait.Restart();
+                    while(!window.IsDisposed&&wait.ElapsedMilliseconds<2500){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                    if(!window.IsDisposed)return 61;
+                }
+            }
             return 0;
         }
         [STAThread] static int Main(string[] args) {
