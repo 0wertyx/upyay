@@ -84,6 +84,7 @@ internal sealed class Island : Form
     private AppearanceSettings appearance = AppearanceSettings.Load();
     private System.Drawing.Icon ownedIcon;
     private bool shuttingDown;
+    private bool glassActive,glassReady,applyingGlass;
 
     public Island()
     {
@@ -223,7 +224,7 @@ internal sealed class Island : Form
     private void ApplyAppearance(AppearanceSettings value)
     {
         appearance=value;
-        Opacity=value.Opacity/100.0;
+        ApplyGlass();
         edgeHide=value.AutoHide;
         manuallyHidden=false;
         hoverUntil=clock.ElapsedMilliseconds+1600;
@@ -232,6 +233,15 @@ internal sealed class Island : Form
         if(modules!=null)modules.UpdateTheme();
         Invalidate();
     }
+    private void ApplyGlass(){
+        if(applyingGlass)return;glassReady=true;applyingGlass=true;
+        try{glassActive=GlassEffect.Apply(this,appearance.Glass,appearance.Opacity);}
+        finally{applyingGlass=false;}
+        Invalidate();
+    }
+    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(glassReady&&!applyingGlass)ApplyGlass();}
+    protected override void OnPaintBackground(PaintEventArgs e){if(glassActive)GlassEffect.Clear(e.Graphics,ClientRectangle);else base.OnPaintBackground(e);}
+    protected override void WndProc(ref Message m){base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyGlass();}
     internal Rectangle DockTargetBounds {get{
         Rectangle screen=Screen.PrimaryScreen.Bounds;int w=(int)Math.Round(CompositeWidth*scale);
         return new Rectangle(CompositeLeft(screen,CompositeWidth,CoreOffset),screen.Top+(int)Math.Round(8*scale),w,(int)Math.Round(MiniHeight*scale));
@@ -514,9 +524,10 @@ internal sealed class Island : Form
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         float h=Height/scale;
-        using(var p=FusionShape(CompositeWidth,h,CoreOffset,appearance.Radius))
-        using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),appearance.Background,ControlPaint.Dark(appearance.Background,0.2f),35f))
-        using(var pen=new Pen(appearance.Border,1)) { g.FillPath(b,p); g.DrawPath(pen,p); }
+        using(var p=FusionShape(CompositeWidth,h,CoreOffset,appearance.Radius)){
+            if(!glassActive)using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),appearance.Background,ControlPaint.Dark(appearance.Background,0.2f),35f))g.FillPath(b,p);
+            using(var pen=new Pen(glassActive?GlassEffect.Rim(appearance.Border):appearance.Border,1))g.DrawPath(pen,p);
+        }
         modules.DrawAttached(g);
         g.TranslateTransform(CoreOffset,0);
         Moon(g,15,16);
