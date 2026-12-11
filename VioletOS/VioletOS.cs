@@ -121,6 +121,7 @@ namespace VioletOS {
                 using(var window=new PillWindow("Animation smoke test",new Size(260,120))){
                     window.ShowInTaskbar=false;window.StartPosition=FormStartPosition.Manual;window.Location=new Point(80,80);
                     window.Pill("Test",20,20,110,35,delegate{});window.Show();
+                    if(window.Opacity>.05)return 83;
                     int frames=0;bool finished=false;var key=new object();
                     UiMotion.Begin(window,key,160,t=>{frames++;},delegate{finished=true;});
                     var wait=Stopwatch.StartNew();

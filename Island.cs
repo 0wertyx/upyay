@@ -265,7 +265,7 @@ internal sealed class Island : Form
     internal void ShowQuick(DockKind kind){Point point=Cursor.Position;ShowQuick(kind,new Rectangle(point.X,point.Y,1,1),appearance);}
     internal void ShowQuick(DockKind kind,Rectangle anchor,AppearanceSettings theme){
         if(shuttingDown)return;
-        if(quickPanel!=null&&!quickPanel.IsDisposed){bool same=quickKind==kind;if(same){quickPanel.Dismiss();return;}quickPanel.Close();}
+        if(quickPanel!=null&&!quickPanel.IsDisposed){bool same=quickKind==kind;if(same){quickPanel.Dismiss();RefreshDockVisuals();return;}quickPanel.Close();}
         Point at=new Point(anchor.Left+anchor.Width/2,anchor.Top+anchor.Height/2);QuickPanel panel=null;
         switch(kind){
             case DockKind.Start:panel=new LauncherPanel(at);break;
@@ -285,8 +285,14 @@ internal sealed class Island : Form
                 p.LabelAt("Ctrl+Alt+T  ·  Ctrl+Alt+Y",20,187,300,30,true);break;
         }
         if(panel==null)return;
-        panel.Attach(anchor,theme);quickPanel=panel;quickKind=kind;panel.FormClosed+=delegate{if(quickPanel==panel){quickPanel=null;quickKind=null;}hoverUntil=clock.ElapsedMilliseconds+1200;};
-        RevealForDock();panel.Show();panel.Activate();
+        panel.Attach(anchor,theme);quickPanel=panel;quickKind=kind;panel.FormClosed+=delegate{if(quickPanel==panel){quickPanel=null;quickKind=null;}hoverUntil=clock.ElapsedMilliseconds+1200;RefreshDockVisuals();};
+        RevealForDock();panel.Show(this);panel.Activate();RefreshDockVisuals();
+        if(IsHandleCreated)BeginInvoke((Action)delegate{if(!shuttingDown)RefreshDockVisuals();});
+    }
+    private void RefreshDockVisuals(){
+        if(shuttingDown||!Visible||IsDisposed)return;
+        if(glass!=null&&glass.Active){SyncGlass();RenderGlass();}else{Invalidate();Update();}
+        if(modules!=null)modules.RefreshVisibleLayers();
     }
     private void ShowWorkspace()
     {

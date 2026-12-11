@@ -378,6 +378,7 @@ internal sealed class DockManager : IDisposable {
     }
     internal void ApplyTopMost(bool value){foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.SetTopMost(value);}
     internal void EnsureOrder(IntPtr foreground){foreach(var m in Items)if(m.Side==0&&m.Window!=null&&!m.Window.IsDisposed)m.Window.EnsureOrder(foreground);}
+    internal void RefreshVisibleLayers(){foreach(var m in Items)if(m.Side==0&&m.Window!=null&&!m.Window.IsDisposed&&m.Window.Visible)m.Window.RefreshLayer();}
     internal void ForegroundChanged(){var m=Items[(int)DockKind.Apps];if(m.Window!=null&&m.Window.Visible)m.Window.Invalidate();}
     private bool PointerHeld(){if(host.DockPointerHeld||Dragging||animating.Count>0)return true;foreach(var m in Items)if(m.Window!=null&&m.Window.PointerHeld)return true;return false;}
     internal void HoverAttached(PointF p){var item=HitAttached(p);if(item!=null&&item.Kind==DockKind.Apps)Hover(item,p.X-AttachedRect(item).X);else ClearHover(null);}
@@ -593,6 +594,7 @@ internal sealed class DockFloat:Form {
     internal bool PointerHeld{get{return held;}}
     internal void SetTopMost(bool value){TopMost=value;SyncGlass();}
     internal void EnsureOrder(IntPtr foreground){if(WindowOrder.Raise(this,foreground))SyncGlass();}
+    internal void RefreshLayer(){if(!Visible||IsDisposed)return;if(glass!=null&&glass.Active){SyncGlass();RenderGlass();}else{Invalidate();Update();}}
     internal void ApplyTheme(){
         if(applyingGlass)return;applyingGlass=true;glassReady=true;
         try{if(glass==null)glass=new GlassLayer(this,UpdateShape);glass.Configure(manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity,manager.Theme.NativeAcrylic);}
