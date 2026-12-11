@@ -169,6 +169,9 @@ internal sealed class DockManager : IDisposable {
     readonly Font text=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel);
     readonly Font tiny=new Font("Segoe UI",10,FontStyle.Regular,GraphicsUnit.Pixel);
     private bool enabled,disposed,network,networkWireless,fullscreen;
+    private byte panelAlpha=255;
+    internal byte PanelAlpha{get{return panelAlpha;}}
+    private bool PanelVisible{get{return !fullscreen&&panelAlpha>0;}}
     private DockItem activeDrag;
     private DockItem hoveredAppItem;
     private int hoveredApp=-1;
@@ -347,7 +350,7 @@ internal sealed class DockManager : IDisposable {
             Remember(m,r);obstacles.Add(r);w.ApplyTheme();
             if(animate&&w.Visible&&!fullscreen&&w.Bounds!=r)w.Snap(r,null);
             else {w.AbortSnap();w.Bounds=r;}
-            if(fullscreen)w.Hide();else if(!w.Visible)w.Show();
+            if(!PanelVisible)w.Hide();else if(!w.Visible)w.Show();
         }
         layoutStamp=LayoutStamp();
     }
@@ -355,7 +358,7 @@ internal sealed class DockManager : IDisposable {
         if(!enabled)return;
         var starts=new Dictionary<DockItem,Rectangle>();var origin=host.Visible?host.Bounds:host.DockTargetBounds;
         foreach(var m in Items)if(m.Side!=0){var r=AttachedRect(m);starts[m]=new Rectangle(origin.Left+(int)Math.Round(r.X*scale),origin.Top+(int)Math.Round(r.Y*scale),Px(m.Width),Px(Height));}
-        foreach(var entry in starts){var m=entry.Key;m.Side=0;var w=EnsureWindow(m);w.AbortSnap();w.Bounds=entry.Value;w.ApplyTheme();if(!fullscreen&&!w.Visible)w.Show();}
+        foreach(var entry in starts){var m=entry.Key;m.Side=0;var w=EnsureWindow(m);w.AbortSnap();w.Bounds=entry.Value;w.ApplyTheme();if(PanelVisible&&!w.Visible)w.Show();}
         if(starts.Count>0)host.RelayoutDock();
     }
     private void MoveAll(bool top){
@@ -365,9 +368,11 @@ internal sealed class DockManager : IDisposable {
     }
     internal void UpdateTheme(){if(!enabled)return;foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
     internal void SetFullscreen(bool hide){fullscreen=hide;SyncVisibility();}
+    internal bool PointerOver(Point point){if(!enabled||!PanelVisible)return false;foreach(var m in Items)if(m.Side==0&&m.Window!=null&&m.Window.Visible&&m.Window.Bounds.Contains(point))return true;return false;}
+    internal void SetPanelReveal(byte alpha){if(panelAlpha==alpha)return;bool was=PanelVisible;panelAlpha=alpha;if(was!=PanelVisible)SyncVisibility();if(enabled)foreach(var m in Items)if(m.Side==0&&m.Window!=null&&m.Window.Visible)m.Window.ApplyReveal();}
     private void SyncVisibility(){
         if(!enabled||Dragging)return;
-        foreach(var m in Items)if(m.Side==0&&m.Window!=null&&!m.Window.IsDisposed){if(fullscreen)m.Window.Hide();else if(!m.Window.Visible)m.Window.Show();}
+        foreach(var m in Items)if(m.Side==0&&m.Window!=null&&!m.Window.IsDisposed){if(!PanelVisible)m.Window.Hide();else if(!m.Window.Visible){m.Window.ApplyReveal();m.Window.Show();}}
     }
     internal void ApplyTopMost(bool value){foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.SetTopMost(value);}
     internal void EnsureOrder(IntPtr foreground){foreach(var m in Items)if(m.Side==0&&m.Window!=null&&!m.Window.IsDisposed)m.Window.EnsureOrder(foreground);}
@@ -589,12 +594,13 @@ internal sealed class DockFloat:Form {
         if(applyingGlass)return;applyingGlass=true;glassReady=true;
         try{if(glass==null)glass=new GlassLayer(this,UpdateShape);glass.Configure(manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity,manager.Theme.NativeAcrylic);}
         finally{applyingGlass=false;}
-        UpdateShape();if(Visible&&glass!=null&&glass.Active)RenderGlass();Invalidate();
+        UpdateShape();ApplyReveal();
     }
+    internal void ApplyReveal(){if(glass==null||!glass.Active)Opacity=(item.OwnStyle?item.Opacity:manager.Theme.Opacity)/100.0*manager.PanelAlpha/255.0;else if(!Visible)return;Invalidate();}
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(glassReady&&!applyingGlass)ApplyTheme();}
     protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
-    private void SyncGlass(){if(glass!=null)glass.Sync(Bounds,Rectangle.Empty,PanelRadius*manager.Scale);}
-    private void RenderGlass(){if(glass==null||!glass.Active)return;glass.Present(delegate(Graphics g){PaintDock(g,true,glass.Native);});SyncGlass();}
+    private void SyncGlass(){if(glass!=null)glass.Sync(Bounds,Rectangle.Empty,PanelRadius*manager.Scale,manager.PanelAlpha);}
+    private void RenderGlass(){if(glass==null||!glass.Active)return;glass.Present(delegate(Graphics g){PaintDock(g,true,glass.Native);},manager.PanelAlpha);SyncGlass();}
     protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
     protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncGlass();}
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(glass!=null&&glass.Active&&Visible)RenderGlass();else SyncGlass();}

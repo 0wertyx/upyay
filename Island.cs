@@ -95,7 +95,7 @@ internal sealed class Island : Form
     private Task<UpdateCheckResult> updateCheck;
     private UpdateOffer availableUpdate;
     private UpdatePanel updatePanel;
-    private long nextUpdateCheck=5000,lastOfferedUpdate;
+    private long nextUpdateCheck=2000,lastOfferedUpdate;
     private bool manualUpdateCheck;
     private DockItem pressedModule;
     private Point modulePressed, moduleGrab;
@@ -204,16 +204,15 @@ internal sealed class Island : Form
     }
     protected override bool ShowWithoutActivation { get { return true; } }
     private void CheckForUpdates(){
-        if(availableUpdate!=null){ShowUpdate();return;}
         manualUpdateCheck=true;if(updateCheck==null)nextUpdateCheck=0;TickUpdates(clock.ElapsedMilliseconds);
     }
     private void TickUpdates(long now){
         if(updateCheck!=null&&updateCheck.IsCompleted){
             var result=updateCheck.Status==TaskStatus.RanToCompletion?updateCheck.Result:new UpdateCheckResult{Error="Update check failed."};updateCheck=null;
-            if(result.Offer!=null)availableUpdate=result.Offer;
-            if(manualUpdateCheck){manualUpdateCheck=false;if(result.Offer==null&&availableUpdate==null)PillNotice.Show("upyay · Updates",result.Error??"You are on the latest successful build (#"+BuildInfo.RunNumber+").");}
+            if(result.Error==null)availableUpdate=result.Offer;
+            if(manualUpdateCheck){manualUpdateCheck=false;if(result.Offer!=null)ShowUpdate();else PillNotice.Show("upyay · Updates",result.Error??"You are on the latest successful build (#"+BuildInfo.RunNumber+").");}
         }
-        if(updateCheck==null&&now>=nextUpdateCheck){nextUpdateCheck=now+15*60*1000;updateCheck=Task.Run(()=>UpdateFeed.Check());}
+        if(updateCheck==null&&now>=nextUpdateCheck){nextUpdateCheck=now+3*60*1000;updateCheck=Task.Run(()=>UpdateFeed.Check());}
         if(availableUpdate!=null&&availableUpdate.RunNumber>lastOfferedUpdate&&!fullscreen&&!manuallyHidden&&!OpeningPanel&&popup==null)ShowUpdate();
         if(fullscreen&&updatePanel!=null&&!updatePanel.IsDisposed)updatePanel.Close();
     }
@@ -382,9 +381,9 @@ internal sealed class Island : Form
     private void SyncGlass(){
         if(glass==null||!glass.Active)return;
         Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*VisualScaleX),(int)Math.Round(LogicalWidth*VisualScaleX),(int)Math.Round(MiniHeight*VisualScaleY),appearance.NativeAcrylic?(int)Math.Round(10*VisualScaleY):0,out header,out body);
-        glass.Sync(header,body,PanelRadius*Math.Min(VisualScaleX,VisualScaleY));
+        glass.Sync(header,body,PanelRadius*Math.Min(VisualScaleX,VisualScaleY),IslandReveal.Alpha(reveal));
     }
-    private void RenderGlass(){if(glass==null||!glass.Active)return;glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);});SyncGlass();}
+    private void RenderGlass(){if(glass==null||!glass.Active)return;glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);},IslandReveal.Alpha(reveal));SyncGlass();}
     protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
     protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncGlass();}
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(glass!=null&&glass.Active&&Visible)RenderGlass();else SyncGlass();}
@@ -483,11 +482,11 @@ internal sealed class Island : Form
         bool overX = Math.Abs(p.X-center)<=half+8;
         bool atEdge = overX && p.Y>=screen.Top && p.Y<=screen.Top+Math.Max(3,(int)(4*scale));
         bool overIsland = Visible&&reveal>0.05&&Bounds.Contains(p);
-        if(atEdge || overIsland || popup!=null || OpeningPanel || modules.Dragging) hoverUntil=now+700;
+        if(atEdge || overIsland || modules.PointerOver(p) || popup!=null || OpeningPanel || modules.Dragging) hoverUntil=now+700;
         bool show = !manuallyHidden && !fullscreen && (!edgeHide || now<hoverUntil);
         if((popup!=null || OpeningPanel || modules.Dragging) && !manuallyHidden) show=true;
         double oldR=reveal, oldG=growth;
-        reveal=slide.Step(show?1:0,now,show?330:280);
+        reveal=slide.Step(show?1:0,now,show?440:530);
         growth=stretch.Step(expanded?1:0,now,420);
         bool moving=reveal!=oldR || growth!=oldG;
         bool glowMoving=false;
@@ -500,9 +499,10 @@ internal sealed class Island : Form
             if(old!=buttonGlow[i]) glowMoving=true;
         }
         if(moving) LayoutFrame();
+        if(reveal!=oldR){modules.SetPanelReveal(IslandReveal.Alpha(reveal));if(glass==null||!glass.Active)Opacity=appearance.Opacity/100.0*IslandReveal.Alpha(reveal)/255.0;}
         if(reveal>0 && !Visible) Show();
         if(reveal==0 && Visible) Hide();
-        if((growth!=oldG || glowMoving) && Visible) Invalidate();
+        if((moving || glowMoving) && Visible) Invalidate();
         // Keep the fast timer running on the very first tick of a tween,
         // even if both values still equal their starting values.
         bool targetPending=reveal!=(show?1:0) || growth!=(expanded?1:0);

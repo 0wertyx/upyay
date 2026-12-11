@@ -154,6 +154,7 @@ namespace VioletOS {
             if(IslandReveal.Frame(fullIsland,0,1)!=fullIsland||hiddenIsland.Bottom>=0)return 72;
             if(halfIsland.Width>=fullIsland.Width||halfIsland.Height>=fullIsland.Height||halfIsland.Width<=hiddenIsland.Width||Math.Abs((halfIsland.Left+halfIsland.Width/2)-(fullIsland.Left+fullIsland.Width/2))>1)return 73;
             if(IslandReveal.Frame(new Rectangle(-1200,108,700,252),100,0).Bottom>=100)return 74;
+            if(IslandReveal.Alpha(0)!=0||IslandReveal.Alpha(1)!=255||IslandReveal.Alpha(.5)<=IslandReveal.Alpha(.25)||IslandReveal.Alpha(.5)>=IslandReveal.Alpha(.75))return 75;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
