@@ -17,6 +17,10 @@ Open [GitHub Actions](https://github.com/0wertyx/upyay/actions), select a succes
 - **Reset panel** restores panel defaults after Save & apply. Windows taskbar changes stay under Windows control and can be reverted via the same toggle or Settings.
 - Exit via the tray menu.
 
+## Floating modules
+
+Open Control center → Floating modules → Modules: ON. Six optional movable pills appear just above the native taskbar: Start, running apps, volume, network status, battery, and time. Drag any pill by holding the left mouse button. Drop it near the visible top island to merge it into the single extended silhouette. Drag an attached pill back out to detach it. Right-click a module to change its width, background, border, opacity, and corner radius, reset or detach it. Attached modules share the island theme for a seamless silhouette. Layout and enabled state persist in the local upyay modules.txt configuration. The app list shows up to six running application groups and an overflow menu; it is not the Windows pinned-app list. The network indicator reports available network connectivity, not an internet reachability test. Native Windows taskbar and tray remain available; use the existing Windows taskbar auto-hide toggle independently.
+
 ## Animation and menus
 
 The active animation loop targets the current monitor refresh rate (for example 165 Hz → 165 FPS, 6.06 ms per frame) with a high-resolution waitable timer. It sleeps when idle, coalesces queued frames, and falls back to 60 Hz if a driver does not report a valid refresh rate. Actual displayed FPS depends on Windows composition and hardware. The panel, context menu, control center and workspace animation share the refresh-aware scheduler. Controls, color swatches, window selection and notifications use the custom pill appearance; Windows settings links still open the native system pages.

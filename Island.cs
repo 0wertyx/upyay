@@ -73,6 +73,13 @@ internal sealed class Island : Form
     private int battery = -1;
     private bool plugged;
     private IslandMenu popup;
+    private readonly DockManager modules;
+    private DockItem pressedModule;
+    private Point modulePressed, moduleGrab;
+    private bool moduleDragging;
+    private int CoreOffset {get{return modules==null?0:modules.LeftWidth;}}
+    private int CompositeWidth {get{return modules==null?LogicalWidth:modules.TotalWidth;}}
+    internal AppearanceSettings DockTheme {get{return appearance;}}
     private VioletOS.Desktop workspace;
     private AppearanceSettings appearance = AppearanceSettings.Load();
     private System.Drawing.Icon ownedIcon;
@@ -100,6 +107,8 @@ internal sealed class Island : Form
         tray.Text = "upyay";
         tray.Visible = true;
         frames=new FramePump(this,TickFrame);
+        modules=new DockManager(this,scale);
+        Shown+=delegate{modules.Start();};
         refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen);
         tray.MouseUp += delegate(object s, MouseEventArgs e) {
             if(e.Button==MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
@@ -110,14 +119,43 @@ internal sealed class Island : Form
                 ShowAppearance();
             }
         };
-        MouseMove += delegate(object s, MouseEventArgs e) { SetHovered(HitAction(e.Location)); if(!frames.Running) TickFrame(); };
+        MouseDown += delegate(object s,MouseEventArgs e) {
+            if(e.Button!=MouseButtons.Left)return;
+            pressedModule=modules.HitAttached(new PointF(e.X/scale,e.Y/scale));
+            if(pressedModule!=null){
+                var r=modules.AttachedRect(pressedModule);
+                modulePressed=System.Windows.Forms.Cursor.Position;moduleGrab=new Point((int)(e.X-r.X*scale),e.Y);
+                moduleDragging=false;Capture=true;
+            }
+        };
+        MouseMove += delegate(object s, MouseEventArgs e) {
+            if(pressedModule!=null){
+                Point now=System.Windows.Forms.Cursor.Position;
+                if(!moduleDragging&&(Math.Abs(now.X-modulePressed.X)>5||Math.Abs(now.Y-modulePressed.Y)>5)){
+                    moduleDragging=true;modules.DetachForDrag(pressedModule,now,moduleGrab);
+                }
+                if(moduleDragging)modules.Move(pressedModule,now,moduleGrab);
+                return;
+            }
+            SetHovered(HitAction(e.Location)); if(!frames.Running) TickFrame();
+        };
         MouseLeave += delegate { SetHovered(-1); if(!frames.Running) TickFrame(); };
+        MouseCaptureChanged+=delegate{if(pressedModule!=null&&!Capture){var item=pressedModule;pressedModule=null;if(moduleDragging)modules.CancelDrag(item);moduleDragging=false;}};
         MouseUp += delegate(object s, MouseEventArgs e) {
+            if(e.Button==MouseButtons.Left && pressedModule!=null){
+                var item=pressedModule;pressedModule=null;Capture=false;
+                if(moduleDragging)modules.Drop(item,System.Windows.Forms.Cursor.Position);
+                else modules.Click(item,e.X/scale-modules.AttachedRect(item).X);
+                moduleDragging=false;return;
+            }
             if(e.Button == MouseButtons.Left) {
                 int action=HitAction(e.Location);
-                if(action>=0) InvokeMedia(action); else if(e.X<49*scale && e.Y<54*scale) ShowAppearance(); else Toggle();
+                if(action>=0) InvokeMedia(action); else if(e.X/scale-CoreOffset<49 && e.X/scale>=CoreOffset && e.Y<54*scale) ShowAppearance(); else Toggle();
             }
-            else if(e.Button == MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
+            else if(e.Button == MouseButtons.Right){
+                var item=modules.HitAttached(new PointF(e.X/scale,e.Y/scale));
+                if(item!=null)modules.Menu(item,System.Windows.Forms.Cursor.Position);else ShowMenu(System.Windows.Forms.Cursor.Position);
+            }
         };
         Cursor = Cursors.Hand;
         KeyPreview = true;
@@ -138,6 +176,7 @@ internal sealed class Island : Form
         if(popup != null) { popup.Close(); return; }
         popup = new IslandMenu(scale, ownedIcon);
         popup.Add("Control center", false, ShowAppearance);
+        popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
             manuallyHidden = false; hoverUntil = clock.ElapsedMilliseconds + 1200; Toggle();
         });
@@ -147,7 +186,7 @@ internal sealed class Island : Form
         });
         popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; });
         popup.Add("Workspace", false, ShowWorkspace);
-        popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; });
+        popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; if(!fullscreenHide)modules.SetFullscreen(false); });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
             if(!manuallyHidden) hoverUntil = clock.ElapsedMilliseconds + 1600;
@@ -172,16 +211,15 @@ internal sealed class Island : Form
     {
         if(settingsOpen) return;
         settingsOpen=true;
-        try { using(var dialog = new AppearanceDialog(appearance, ApplyAppearance)) dialog.ShowDialog(); }
+        try { using(var dialog = new AppearanceDialog(appearance, ApplyAppearance,modules.ShowSettings)) dialog.ShowDialog(); }
         finally { settingsOpen=false; }
     }
-    private int IslandCenter(Rectangle screen)
-    {
-        int half=(int)Math.Round(LogicalWidth*scale/2);
-        int margin=(int)Math.Round(16*scale);
-        return appearance.Alignment == 0 ? screen.Left+half+margin :
-               appearance.Alignment == 2 ? screen.Right-half-margin : screen.Left+screen.Width/2;
+    private int CompositeLeft(Rectangle screen,int total,int leftWing){
+        int coreWidth=(int)Math.Round(LogicalWidth*scale),w=(int)Math.Round(total*scale),margin=(int)Math.Round(16*scale);
+        int coreLeft=appearance.Alignment==0?screen.Left+margin:appearance.Alignment==2?screen.Right-coreWidth-margin:screen.Left+(screen.Width-coreWidth)/2;
+        return Math.Max(screen.Left,Math.Min(coreLeft-(int)Math.Round(leftWing*scale),screen.Right-w));
     }
+    private int IslandCenter(Rectangle screen){return CompositeLeft(screen,CompositeWidth,CoreOffset)+(int)Math.Round(CompositeWidth*scale)/2;}
     private void ApplyAppearance(AppearanceSettings value)
     {
         appearance=value;
@@ -191,7 +229,23 @@ internal sealed class Island : Form
         hoverUntil=clock.ElapsedMilliseconds+1600;
         Region old=Region; Region=null; if(old!=null) old.Dispose();
         LayoutFrame();
+        if(modules!=null)modules.UpdateTheme();
         Invalidate();
+    }
+    internal Rectangle DockTargetBounds {get{
+        Rectangle screen=Screen.PrimaryScreen.Bounds;int w=(int)Math.Round(CompositeWidth*scale);
+        return new Rectangle(CompositeLeft(screen,CompositeWidth,CoreOffset),screen.Top+(int)Math.Round(8*scale),w,(int)Math.Round(MiniHeight*scale));
+    }}
+    internal Rectangle PredictDockBounds(DockItem item,int side){
+        int total=CompositeWidth+item.Width,left=CoreOffset+(side<0?item.Width:0);
+        int x=side<0?0:left+LogicalWidth;
+        foreach(var m in modules.Items){if(m==item)break;if(m.Side==side)x+=m.Width;}
+        var screen=Screen.PrimaryScreen.Bounds;int w=(int)Math.Round(total*scale);
+        return new Rectangle(CompositeLeft(screen,total,left)+(int)Math.Round(x*scale),screen.Top+(int)Math.Round(8*scale),(int)Math.Round(item.Width*scale),(int)Math.Round(MiniHeight*scale));
+    }
+    internal void RevealForDock(){manuallyHidden=false;hoverUntil=clock.ElapsedMilliseconds+1600;if(!frames.Running)TickFrame();}
+    internal void DockChanged(){
+        Region previous=Region;Region=null;if(previous!=null)previous.Dispose();LayoutFrame();Invalidate();
     }
     internal static double Smooth(double t)
     {
@@ -222,7 +276,7 @@ internal sealed class Island : Form
     {
         if(!expanded || growth<0.91) return -1;
         for(int i=0;i<MediaKeys.Length;i++)
-            if(ActionRect(i).Contains(point.X/scale,point.Y/scale)) return i;
+            if(ActionRect(i).Contains(point.X/scale-CoreOffset,point.Y/scale)) return i;
         return -1;
     }
     private void SetHovered(int index)
@@ -246,19 +300,19 @@ internal sealed class Island : Form
         long now = clock.ElapsedMilliseconds;
         double dt = Math.Max(1,Math.Min(100,now-lastFrame));
         lastFrame = now;
-        if(now-lastSample>=1000) { ReadStats(); refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
-        if(now-lastFullscreenCheck>=150) { fullscreen=fullscreenHide && IsFullscreen(); lastFullscreenCheck=now; }
+        if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
+        if(now-lastFullscreenCheck>=150) { bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous)modules.SetFullscreen(fullscreen);lastFullscreenCheck=now; }
         Rectangle screen = Screen.PrimaryScreen.Bounds;
         Point p = System.Windows.Forms.Cursor.Position;
-        int half = (int)(LogicalWidth*scale/2);
+        int half = (int)(CompositeWidth*scale/2);
         int center = IslandCenter(screen);
         bool overX = Math.Abs(p.X-center)<=half+8;
         bool atEdge = overX && p.Y>=screen.Top && p.Y<=screen.Top+Math.Max(3,(int)(4*scale));
         bool overIsland = reveal>0.05 && overX && p.Y>=screen.Top &&
             p.Y<=screen.Top+(int)((MiniHeight+(ExpandedHeight-MiniHeight)*growth+12)*scale);
-        if(atEdge || overIsland || popup!=null) hoverUntil=now+700;
+        if(atEdge || overIsland || popup!=null || modules.Dragging) hoverUntil=now+700;
         bool show = !manuallyHidden && !fullscreen && (!edgeHide || now<hoverUntil);
-        if(popup!=null && !manuallyHidden) show=true;
+        if((popup!=null || modules.Dragging) && !manuallyHidden) show=true;
         double oldR=reveal, oldG=growth;
         reveal=slide.Step(show?1:0,now,show?480:420);
         growth=stretch.Step(expanded?1:0,now,420);
@@ -288,14 +342,16 @@ internal sealed class Island : Form
     private void LayoutFrame()
     {
         Rectangle screen = Screen.PrimaryScreen.Bounds;
-        int w=(int)Math.Round(LogicalWidth*scale);
+        int w=(int)Math.Round(CompositeWidth*scale);
         int h=(int)Math.Round((MiniHeight+(ExpandedHeight-MiniHeight)*growth)*scale);
         int y=screen.Top+(int)Math.Round((8*scale)*reveal-(h+3)*(1-reveal));
-        Rectangle next=new Rectangle(IslandCenter(screen)-w/2,y,w,h);
+        Rectangle next=new Rectangle(CompositeLeft(screen,CompositeWidth,CoreOffset),y,w,h);
         bool resized=Width!=w || Height!=h;
         if(Bounds!=next) Bounds=next;
         if(resized || Region==null) {
-            using(var path=Round(new RectangleF(0,0,w,h),appearance.Radius*scale)) {
+            using(var path=FusionShape(CompositeWidth,h/scale,CoreOffset,appearance.Radius))
+            using(var matrix=new Matrix()){
+                matrix.Scale(scale,scale);path.Transform(matrix);
                 Region previous=Region; Region=new Region(path); if(previous!=null) previous.Dispose();
             }
         }
@@ -336,6 +392,35 @@ internal sealed class Island : Form
         Rect r; Rectangle b=Screen.PrimaryScreen.Bounds;
         return GetWindowRect(foreground,out r) && r.Left<=b.Left+2 && r.Top<=b.Top+2 &&
             r.Right>=b.Right-2 && r.Bottom>=b.Bottom-2;
+    }
+    // A single outline; attached pills become part of the top row instead of being overlaid.
+    internal static GraphicsPath FusionShape(float w,float h,float left,float radius){
+        float right=left+LogicalWidth,wingRight=w-right,top=MiniHeight;
+        if(w<=LogicalWidth || h<=top+2)return Round(new RectangleF(0,0,w,h),radius);
+        float r=Math.Min(radius,top/2-1),bottom=Math.Min(r,Math.Max(1,(h-top)/2));
+        float ls=left>0?Math.Min(14,Math.Min(left-r-1,(h-top)/2)):0;
+        float rs=wingRight>0?Math.Min(14,Math.Min(wingRight-r-1,(h-top)/2)):0;
+        ls=Math.Max(0,ls);rs=Math.Max(0,rs);
+        var p=new GraphicsPath();
+        p.StartFigure();p.AddArc(0,0,2*r,2*r,180,90);
+        p.AddLine(r,0,w-r,0);p.AddArc(w-2*r,0,2*r,2*r,270,90);
+        if(wingRight>0){
+            p.AddLine(w,r,w,top-r);p.AddArc(w-2*r,top-2*r,2*r,2*r,0,90);
+            p.AddLine(w-r,top,right+rs,top);
+            p.AddBezier(right+rs,top,right+rs*.35f,top,right,top+rs*.35f,right,top+rs);
+            p.AddLine(right,top+rs,right,h-bottom);
+        }else p.AddLine(right,r,right,h-bottom);
+        p.AddArc(right-2*bottom,h-2*bottom,2*bottom,2*bottom,0,90);
+        p.AddLine(right-bottom,h,left+bottom,h);
+        p.AddArc(left,h-2*bottom,2*bottom,2*bottom,90,90);
+        if(left>0){
+            p.AddLine(left,h-bottom,left,top+ls);
+            p.AddBezier(left,top+ls,left,top+ls*.35f,left-ls*.35f,top,left-ls,top);
+            p.AddLine(left-ls,top,r,top);
+            p.AddArc(0,top-2*r,2*r,2*r,90,90);
+            p.AddLine(0,top-r,0,r);
+        }else p.AddLine(0,h-bottom,0,r);
+        p.CloseFigure();return p;
     }
     internal static GraphicsPath Round(RectangleF r,float radius)
     {
@@ -429,9 +514,11 @@ internal sealed class Island : Form
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         float h=Height/scale;
-        using(var p=Round(new RectangleF(.6f,.6f,LogicalWidth-1.2f,h-1.2f),appearance.Radius))
-        using(var b=new LinearGradientBrush(new RectangleF(0,0,LogicalWidth,h),appearance.Background,ControlPaint.Dark(appearance.Background,0.2f),35f))
+        using(var p=FusionShape(CompositeWidth,h,CoreOffset,appearance.Radius))
+        using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),appearance.Background,ControlPaint.Dark(appearance.Background,0.2f),35f))
         using(var pen=new Pen(appearance.Border,1)) { g.FillPath(b,p); g.DrawPath(pen,p); }
+        modules.DrawAttached(g);
+        g.TranslateTransform(CoreOffset,0);
         Moon(g,15,16);
         Divider(g,49);
         TextAt(g,DateTime.Now.ToString("HH:mm"),main,White,61,10);
@@ -462,6 +549,7 @@ internal sealed class Island : Form
             shuttingDown=true;
             timer.Stop(); timer.Dispose(); if(frames!=null) frames.Dispose();
             if(popup!=null) { popup.Close(); popup=null; }
+            if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
             tray.Visible=false; tray.Dispose();
             main.Dispose(); small.Dispose(); tiny.Dispose();
