@@ -99,6 +99,8 @@ namespace VioletOS {
             var partial=new SelectedText{Text="bold",Bounds=span};var full=new SelectedText{Text="complete bold selection",Bounds=span};
             if(ForegroundSelection.Better(partial,full)!=full)return 43;
             if(TranslationService.NormalizeStyledText("𝐇𝐞𝐥𝐥𝐨 𝑤𝑜𝑟𝑙𝑑")!="Hello world")return 44;
+            if(!TyperDestination.SameId(new[]{1,2,3},new[]{1,2,3})||TyperDestination.SameId(new[]{1,2,3},new[]{1,2,4})||TyperDestination.SameId(null,new[]{1}))return 45;
+            if(!LiveTyperWindow.Current(3,3,"translated")||LiveTyperWindow.Current(4,3,"old")||LiveTyperWindow.Current(3,3," "))return 46;
             return 0;
         }
         [STAThread] static int Main(string[] args) {

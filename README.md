@@ -29,6 +29,10 @@ Enable **Live Select** to translate mouse-dragged selections (or double-clicked 
 
 Browser and application compatibility depends on whether a text selection is exposed through accessibility. For unsupported controls, use Ctrl+C then Ctrl+Alt+T and Translate. Long selections are limited to 3000 characters; the service's 500-byte per-request limit is handled by splitting the text. Latency and availability depend on internet speed, the provider and its usage limits. Actual selection capture in Discord and Firefox should be verified on the target PC.
 
+### Live Typer
+
+Focus an editable field in another application and press Ctrl+Alt+Y (or open Live Typer from the tray/translator menu). In the small composer, select source and target languages and type normally: translation updates after a brief pause using the same online service. Review the current translated draft, then press Ctrl+Enter or Insert. The app copies the translated draft and attempts a standard paste only if the original foreground window and accessible editable field still match; otherwise it leaves the text on the clipboard for a manual paste. It never presses Enter or sends a message. Password fields and unidentified targets are not eligible for automatic insertion. No global keyboard hook is installed and only text entered in this composer is translated.
+
 ## Glass / Acrylic
 
 The Control center glass switch cycles PILL → Windows → OFF. The default PILL mode uses a half-height capsule radius and attempts Windows Composition host-backdrop visuals clipped to rounded geometry. If the composition backend is unavailable, the exact capsule remains using a premultiplied-alpha tinted fallback. The Windows mode is the previous system Acrylic, with OS-defined corner radius. Foreground content remains separately composited. Actual blur in PILL mode depends on the compositor and system policy; no screen capture is used.

@@ -353,7 +353,7 @@ internal sealed class TranslatorWindow : PillWindow {
     CancellationTokenSource request;
     bool closed,auto,manualConsent;
     int version;
-    internal TranslatorWindow(LiveSelectController live):base("upyay · Online translator",new Size(700,500)){
+    internal TranslatorWindow(LiveSelectController live,Action openTyper):base("upyay · Online translator",new Size(700,535)){
         this.live=live;Header("Online translator",700);
         LabelAt("MyMemory · internet translation · no local model needed",20,59,660,25,true);
         source=Combo(20,99,236);target=Combo(330,99,236);
@@ -367,7 +367,8 @@ internal sealed class TranslatorWindow : PillWindow {
         Pill("Copy result",360,382,130,34,CopyResult);
         Pill("Translate",500,382,180,34,delegate{Translate(true);},true);
         liveButton=Pill("",20,428,340,39,ToggleLive);
-        status=LabelAt("Select text in other apps after enabling Live Select.",370,425,310,61,true);
+        Pill("Live Typer · Ctrl+Alt+Y",370,428,310,39,openTyper);
+        status=LabelAt("Select text in other apps after enabling Live Select.",20,480,660,38,true);
         source.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);};
         target.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);};
         input.TextChanged+=delegate{Change();};
@@ -428,6 +429,172 @@ internal sealed class TranslatorWindow : PillWindow {
     }
     protected override void Dispose(bool disposing){
         if(disposing&&!closed){closed=true;live.Changed-=RefreshLive;debounce.Stop();debounce.Dispose();if(request!=null)request.Cancel();}
+        base.Dispose(disposing);
+    }
+}
+
+internal sealed class TyperDestination {
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flag);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    internal readonly IntPtr Window;
+    internal readonly Rectangle Bounds;
+    readonly int[] runtimeId;
+    TyperDestination(IntPtr window,Rectangle bounds,int[] id){Window=window;Bounds=bounds;runtimeId=id;}
+    static IntPtr Root(IntPtr hwnd){var r=GetAncestor(hwnd,2);return r==IntPtr.Zero?hwnd:r;}
+    internal static bool SameId(int[] a,int[] b){
+        if(a==null||b==null||a.Length==0||a.Length!=b.Length)return false;
+        for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;
+    }
+    internal static TyperDestination Capture(IntPtr window){
+        if(!ForegroundSelection.External(window)||ForegroundSelection.GetForegroundWindow()!=window)return null;
+        try{
+            var element=AutomationElement.FocusedElement;if(element==null||element.Current.IsPassword||!element.Current.IsKeyboardFocusable||!element.Current.IsEnabled)return null;
+            var kind=element.Current.ControlType;
+            if(kind!=ControlType.Edit&&kind!=ControlType.Document)return null;
+            bool writable=false;object raw;
+            if(element.TryGetCurrentPattern(ValuePattern.Pattern,out raw))writable=!((ValuePattern)raw).Current.IsReadOnly;
+            else if(element.TryGetCurrentPattern(TextPattern.Pattern,out raw)){
+                object readOnly=((TextPattern)raw).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+                writable=readOnly is bool&&!(bool)readOnly;
+            }
+            if(!writable)return null;
+            bool belongs=false;var ancestor=element;
+            for(int n=0;ancestor!=null&&n<32;n++){
+                if(ancestor.Current.IsPassword)return null;
+                int handle=ancestor.Current.NativeWindowHandle;
+                if(handle!=0&&Root(new IntPtr(handle))==Root(window))belongs=true;
+                ancestor=TreeWalker.RawViewWalker.GetParent(ancestor);
+            }
+            if(!belongs||ForegroundSelection.GetForegroundWindow()!=window)return null;
+            var id=element.GetRuntimeId();if(id==null||id.Length==0)return null;
+            var b=element.Current.BoundingRectangle;
+            Rectangle bounds=Rectangle.Empty;
+            if(!b.IsEmpty&&b.Width>0&&b.Height>0&&!Double.IsInfinity(b.Width)&&!Double.IsInfinity(b.Height)&&!Double.IsNaN(b.X)&&!Double.IsNaN(b.Y)&&!Double.IsInfinity(b.X)&&!Double.IsInfinity(b.Y))
+                bounds=Rectangle.FromLTRB((int)Math.Floor(b.Left),(int)Math.Floor(b.Top),(int)Math.Ceiling(b.Right),(int)Math.Ceiling(b.Bottom));
+            return new TyperDestination(window,bounds,id);
+        }catch(ElementNotAvailableException){return null;}catch(InvalidOperationException){return null;}catch(COMException){return null;}catch(UnauthorizedAccessException){return null;}
+    }
+    internal bool Focus(){return IsWindow(Window)&&(ForegroundSelection.GetForegroundWindow()==Window||SetForegroundWindow(Window));}
+    internal bool Matches(){
+        var current=Capture(Window);return current!=null&&SameId(runtimeId,current.runtimeId)&&ForegroundSelection.GetForegroundWindow()==Window;
+    }
+}
+internal sealed class LiveTyperWindow : PillWindow {
+    readonly TextBox input,output;
+    readonly ComboBox source,target;
+    readonly Label status;
+    readonly PillButton insertButton,copyButton;
+    readonly System.Windows.Forms.Timer debounce=new System.Windows.Forms.Timer{Interval=450};
+    CancellationTokenSource request;
+    TyperDestination destination;
+    bool closed,inserting;
+    int revision,readyRevision=-1;
+    internal LiveTyperWindow():base("upyay · Live Typer",new Size(630,382)){
+        TopMost=true;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
+        Header("Live Typer",630);
+        LabelAt("ONLINE · only the text you type here is sent for translation",20,59,590,24,true);
+        source=Combo(20,94,260);target=Combo(350,94,260);
+        foreach(var lang in TranslationService.Languages){source.Items.Add(lang);if(lang.Code!="auto")target.Items.Add(lang);}
+        source.SelectedIndex=2;target.SelectedIndex=0;
+        Pill("⇄",287,92,56,35,Swap);
+        LabelAt("Type in your language",20,134,286,25,true);
+        LabelAt("Translated draft",324,134,286,25,true);
+        input=Editor(20,163,286,132,false);output=Editor(324,163,286,132,true);
+        status=LabelAt("",20,299,590,29,true);
+        copyButton=Pill("Copy",20,336,125,36,Copy);
+        Pill("Clear",155,336,100,36,delegate{input.Clear();input.Focus();});
+        insertButton=Pill("Insert · Ctrl+Enter",365,336,245,36,delegate{Insert();},true);
+        input.TextChanged+=delegate{Change();};
+        source.SelectedIndexChanged+=delegate{Change();};target.SelectedIndexChanged+=delegate{Change();};
+        debounce.Tick+=delegate{debounce.Stop();Translate();};
+        VisibleChanged+=delegate{if(!Visible&&!inserting){debounce.Stop();if(request!=null)request.Cancel();}};
+        UpdateActions();
+    }
+    ComboBox Combo(int x,int y,int width){
+        var box=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=PillButton.Surface,ForeColor=PillButton.White,IntegralHeight=false,DropDownHeight=210};
+        box.SetBounds(x,y,width,30);Controls.Add(box);return box;
+    }
+    TextBox Editor(int x,int y,int w,int h,bool readOnly){
+        var box=new TextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,ScrollBars=ScrollBars.Vertical,MaxLength=8000,BorderStyle=BorderStyle.FixedSingle,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
+        box.SetBounds(x,y,w,h);Controls.Add(box);return box;
+    }
+    TranslationLanguage From{get{return source.SelectedItem as TranslationLanguage;}} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
+    internal static bool Current(int current,int translated,string text){return current==translated&&!String.IsNullOrWhiteSpace(text);}
+    bool Ready{get{return !inserting&&Current(revision,readyRevision,output.Text);}}
+    void UpdateActions(){copyButton.Enabled=Ready;insertButton.Enabled=Ready;}
+    internal void Resume(){if(!closed&&!inserting){Activate();input.Focus();}}
+    internal void Open(TyperDestination targetField){
+        if(closed||inserting)return;
+        destination=targetField;
+        if(!Visible){
+            var area=targetField!=null&&!targetField.Bounds.IsEmpty?Screen.FromRectangle(targetField.Bounds).WorkingArea:Screen.FromPoint(Cursor.Position).WorkingArea;
+            if(targetField!=null&&!targetField.Bounds.IsEmpty)Bounds=SelectionPopup.Position(targetField.Bounds,Size,area);
+            else Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
+            Show();
+        }
+        Activate();input.Focus();
+        status.Text=destination==null?"Type a draft. Copy result for use in another app.":"Type a draft. Insert returns it to the original input field.";
+        if(input.TextLength>0&&!Ready)Change();
+    }
+    void Change(){
+        revision++;readyRevision=-1;debounce.Stop();if(request!=null)request.Cancel();
+        output.Clear();UpdateActions();
+        if(input.TextLength==0){status.Text="Start typing…";return;}
+        if(Visible&&!inserting){status.Text="Waiting for typing to pause…";debounce.Start();}
+    }
+    async void Translate(){
+        if(closed||!Visible||inserting||From==null||To==null||String.IsNullOrWhiteSpace(input.Text))return;
+        int current=revision;var cts=new CancellationTokenSource();if(request!=null)request.Cancel();request=cts;
+        status.Text="Translating…";
+        try{
+            string result=await TranslationService.Online(input.Text,From,To,cts.Token);
+            if(!closed&&Visible&&current==revision&&!cts.IsCancellationRequested){output.Text=result;readyRevision=current;status.Text="Ready · review before inserting";UpdateActions();}
+        }catch(OperationCanceledException){if(!closed&&Visible&&current==revision&&!cts.IsCancellationRequested)status.Text="Translation timed out.";}
+        catch(Exception ex){if(!closed&&Visible&&current==revision)status.Text=ex is HttpRequestException?"Check your internet connection.":ex.Message;}
+        finally{if(request==cts)request=null;cts.Dispose();}
+    }
+    void Swap(){
+        if(From==null||To==null||From.Code=="auto")return;
+        int a=source.SelectedIndex,b=target.SelectedIndex;string result=Ready?output.Text:null;
+        source.SelectedIndex=b+1;target.SelectedIndex=a-1;if(result!=null)input.Text=result;input.Focus();
+    }
+    bool CopyText(){
+        if(!Ready)return false;
+        try{Clipboard.SetText(output.Text);return true;}
+        catch(System.Runtime.InteropServices.ExternalException){status.Text="Clipboard is busy. Try again.";return false;}
+    }
+    void Copy(){if(CopyText())status.Text="Copied · paste wherever you want.";}
+    async void Insert(){
+        if(!Ready){status.Text="Wait for the latest translation before inserting.";return;}
+        if(!CopyText())return;
+        var field=destination;
+        if(field==null){status.Text="Copied. Open Live Typer from a text field with Ctrl+Alt+Y for direct insert.";return;}
+        inserting=true;UpdateActions();Hide();
+        bool pasted=false;
+        try{
+            if(field.Focus()){
+                await Task.Delay(130);
+                var verify=Task.Run(()=>field.Matches());
+                if(await Task.WhenAny(verify,Task.Delay(400))==verify&&await verify&&!closed&&ForegroundSelection.GetForegroundWindow()==field.Window){
+                    // Explicit insertion only; never press Enter or send the message.
+                    SendKeys.SendWait("^v");pasted=true;
+                }
+            }
+        }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        finally{
+            inserting=false;destination=null;
+            if(!closed){
+                if(pasted){input.Clear();output.Clear();UpdateActions();}
+                else{Show();Activate();status.Text="Copied. Original field could not be verified; paste manually.";UpdateActions();}
+            }
+        }
+    }
+    protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
+        if(keyData==(Keys.Control|Keys.Enter)){Insert();return true;}return base.ProcessCmdKey(ref msg,keyData);
+    }
+    protected override void Dispose(bool disposing){
+        if(disposing&&!closed){closed=true;debounce.Stop();debounce.Dispose();if(request!=null)request.Cancel();destination=null;}
         base.Dispose(disposing);
     }
 }
