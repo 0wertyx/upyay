@@ -21,7 +21,7 @@ internal sealed class DockItem {
     internal Color Background=Color.FromArgb(19,19,19),Border=Color.FromArgb(63,63,63);
     internal int Width {get{return (int)Math.Round(BaseWidth*SizePercent/100.0);}}
     internal int BaseWidth { get { switch(Kind){
-        case DockKind.Start:return 60;case DockKind.Apps:return DockAppLayout.Width(AppCount);case DockKind.Sound:return 126;
+        case DockKind.Start:return 60;case DockKind.Apps:return DockAppLayout.Width(AppCount);case DockKind.Sound:return 142;
         case DockKind.Network:return 76;case DockKind.Power:return 84;case DockKind.Translator:return 60;default:return 104;
     } } }
     internal DockItem(DockKind kind){Kind=kind;}
@@ -188,6 +188,9 @@ internal sealed class DockManager : IDisposable {
     private bool charging;
     internal bool Dragging {get{return activeDrag!=null;}}
     internal bool Enabled{get{return enabled;}}
+    internal bool Attached(DockKind kind){return enabled&&Items[(int)kind].Side!=0;}
+    internal int Volume{get;private set;}
+    internal void UpdateVolume(){Volume=AudioControls.GetMaster();}
     internal float Scale{get{return scale;}}
     internal AppearanceSettings Theme{get{return profile.Theme;}}
     private static string PathName{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","modules.txt");}}
@@ -218,9 +221,9 @@ internal sealed class DockManager : IDisposable {
     }
     internal void ShowSettings(){
         using(var dialog=new PillWindow("Custom dock",new Size(520,634))){
-            dialog.Header("Dock · layout & icons",520);
+            dialog.Header("Settings · Dock",520);
             dialog.LabelAt("Your own bar: drag pills to move or merge them. Layout is independent of the Windows taskbar.",20,64,480,48,true);
-            PillButton toggle=null,top=null,bottom=null,indicator=null,iconValue=null;
+            PillButton toggle=null,top=null,bottom=null,indicator=null;Label iconValue=null;
             var alignment=new PillButton[3];
             Action refresh=delegate{
                 toggle.Text=enabled?"Dock: ON":"Dock: OFF";toggle.Selected=enabled;
@@ -236,9 +239,8 @@ internal sealed class DockManager : IDisposable {
             string[] labels={"Left","Center","Right"};
             for(int n=0;n<3;n++){int value=n;alignment[n]=dialog.Pill(labels[n],20+n*162,274,156,38,delegate{profile.Alignment=value;MoveAll(profile.Top);refresh();});}
             dialog.LabelAt("App icon size",20,324,111,35);
-            dialog.Pill("−",135,324,45,34,delegate{profile.IconPercent=Math.Max(75,profile.IconPercent-5);Save();ForegroundChanged();host.Invalidate();refresh();});
-            iconValue=dialog.Pill("",186,324,78,34,delegate{},true);iconValue.Enabled=false;iconValue.TabStop=false;
-            dialog.Pill("+",270,324,45,34,delegate{profile.IconPercent=Math.Min(125,profile.IconPercent+5);Save();ForegroundChanged();host.Invalidate();refresh();});
+            iconValue=dialog.LabelAt("",266,324,55,34);
+            dialog.Slider(132,324,130,34,75,125,profile.IconPercent,n=>{profile.IconPercent=n;Save();ForegroundChanged();host.Invalidate();refresh();});
             indicator=dialog.Pill("",325,324,175,34,delegate{profile.ShowIndicators=!profile.ShowIndicators;Save();ForegroundChanged();host.Invalidate();refresh();});
             dialog.LabelAt("Individual pill styles",20,371,480,24,true);
             for(int n=0;n<Items.Length;n++){var item=Items[n];dialog.Pill(item.Kind.ToString()+" · style",20+(n%3)*162,400+(n/3)*44,156,38,delegate{EditStyle(item);});}
@@ -249,23 +251,19 @@ internal sealed class DockManager : IDisposable {
     }
     internal void ShowDockAppearance(){
         using(var dialog=new PillWindow("Dock appearance",new Size(510,410))){
-            dialog.Header("Dock · color & glass",510);
+            dialog.Header("Settings · Glass",510);
             dialog.LabelAt("Independent floating appearance, saved in the upyay profile.",20,64,470,40,true);
-            var theme=profile.Theme.Copy();PillButton glassButton=null,radiusLabel=null,opacityLabel=null;
+            var theme=profile.Theme.Copy();PillButton glassButton=null;Label radiusLabel=null,opacityLabel=null;PillSlider radiusSlider=null,opacitySlider=null;
             Action refresh=delegate{
                 glassButton.Text=!theme.Glass?"Glass: OFF":theme.NativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=theme.Glass;
-                radiusLabel.Text=theme.Glass&&!theme.NativeAcrylic?"Capsule":theme.Radius+" px";
+                radiusSlider.Value=theme.Radius;opacitySlider.Value=theme.Opacity;radiusLabel.Text=theme.Glass&&!theme.NativeAcrylic?"Pill":theme.Radius+" px";
                 opacityLabel.Text=theme.Opacity+"%";
             };
             glassButton=dialog.Pill("",20,112,470,39,delegate{if(!theme.Glass){theme.Glass=true;theme.NativeAcrylic=false;}else if(!theme.NativeAcrylic)theme.NativeAcrylic=true;else{theme.Glass=false;theme.NativeAcrylic=false;}refresh();});
             dialog.LabelAt("Corner radius",20,163,150,35);
-            dialog.Pill("−",175,163,54,35,delegate{theme.Radius=Math.Max(4,theme.Radius-1);refresh();});
-            radiusLabel=dialog.Pill("",235,163,99,35,delegate{},true);radiusLabel.Enabled=false;
-            dialog.Pill("+",340,163,54,35,delegate{theme.Radius=Math.Min(27,theme.Radius+1);refresh();});
+            radiusLabel=dialog.LabelAt("",407,163,83,35);radiusSlider=dialog.Slider(175,163,222,35,4,27,theme.Radius,n=>{theme.Radius=n;refresh();});
             dialog.LabelAt("Opacity / tint",20,205,150,35);
-            dialog.Pill("−",175,205,54,35,delegate{theme.Opacity=Math.Max(55,theme.Opacity-5);refresh();});
-            opacityLabel=dialog.Pill("",235,205,99,35,delegate{},true);opacityLabel.Enabled=false;
-            dialog.Pill("+",340,205,54,35,delegate{theme.Opacity=Math.Min(100,theme.Opacity+5);refresh();});
+            opacityLabel=dialog.LabelAt("",407,205,83,35);opacitySlider=dialog.Slider(175,205,222,35,55,100,theme.Opacity,n=>{theme.Opacity=n;refresh();});
             dialog.LabelAt("Background",20,249,150,35);dialog.LabelAt("Edge highlight",20,290,150,35);
             var bg=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(theme.Background)};
             var line=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(theme.Border)};
@@ -364,7 +362,7 @@ internal sealed class DockManager : IDisposable {
         foreach(var m in Items){if(m.Window!=null)m.Window.AbortSnap();m.Side=0;var r=Initial(m);Remember(m,r);}
         if(enabled){ShowFloating(true);host.RelayoutDock();}Save();
     }
-    internal void UpdateTheme(){if(!enabled)return;if(!Dragging)ShowFloating(true);else foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
+    internal void UpdateTheme(){if(!enabled)return;foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
     internal void SetFullscreen(bool hide){fullscreen=hide;SyncVisibility();}
     private void SyncVisibility(){
         if(!enabled||Dragging)return;
@@ -380,6 +378,7 @@ internal sealed class DockManager : IDisposable {
     private void InvalidateApp(DockItem item){if(item.Side!=0)host.Invalidate();else if(item.Window!=null&&item.Window.Visible)item.Window.Invalidate();}
     internal void Refresh(){
         if(!enabled)return;
+        UpdateVolume();
         if(!Dragging&&layoutStamp!=null&&layoutStamp!=LayoutStamp()){NormalizeAttached();ShowFloating(true);host.RelayoutDock();Save();}
         if(!PointerHeld()){
             apps.Refresh();
@@ -455,16 +454,13 @@ internal sealed class DockManager : IDisposable {
             dialog.LabelAt("Floating appearance. Glass follows dock profile; attached pills inherit the island surface.",20,65,470,40,true);
             int size=item.SizePercent, radius=item.OwnStyle?item.Radius:Theme.Radius, opacity=item.OwnStyle?item.Opacity:Theme.Opacity;
             Color bg=item.OwnStyle?item.Background:Theme.Background,line=item.OwnStyle?item.Border:Theme.Border;
-            var sizeLabel=dialog.LabelAt(size+"%",240,117,90,35);
-            var radiusLabel=dialog.LabelAt(radius+" px",240,164,90,35);
-            var opacityLabel=dialog.LabelAt(opacity+"%",240,211,90,35);
+            var sizeLabel=dialog.LabelAt(size+"%",407,117,83,35);
+            var radiusLabel=dialog.LabelAt(radius+" px",407,164,83,35);
+            var opacityLabel=dialog.LabelAt(opacity+"%",407,211,83,35);
             dialog.LabelAt("Width",20,117,150,35);dialog.LabelAt("Corners",20,164,150,35);dialog.LabelAt("Opacity",20,211,150,35);
-            dialog.Pill("−",175,117,54,35,delegate{size=Math.Max(80,size-5);sizeLabel.Text=size+"%";});
-            dialog.Pill("+",342,117,54,35,delegate{size=Math.Min(125,size+5);sizeLabel.Text=size+"%";});
-            dialog.Pill("−",175,164,54,35,delegate{radius=Math.Max(4,radius-1);radiusLabel.Text=radius+" px";});
-            dialog.Pill("+",342,164,54,35,delegate{radius=Math.Min(27,radius+1);radiusLabel.Text=radius+" px";});
-            dialog.Pill("−",175,211,54,35,delegate{opacity=Math.Max(55,opacity-5);opacityLabel.Text=opacity+"%";});
-            dialog.Pill("+",342,211,54,35,delegate{opacity=Math.Min(100,opacity+5);opacityLabel.Text=opacity+"%";});
+            dialog.Slider(175,117,222,35,80,125,size,n=>{size=n;sizeLabel.Text=n+"%";});
+            dialog.Slider(175,164,222,35,4,27,radius,n=>{radius=n;radiusLabel.Text=n+" px";});
+            dialog.Slider(175,211,222,35,55,100,opacity,n=>{opacity=n;opacityLabel.Text=n+"%";});
             dialog.LabelAt("Background",20,260,150,35);dialog.LabelAt("Border",20,307,150,35);
             var bgHex=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(bg)};
             var lineHex=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(line)};
@@ -516,7 +512,7 @@ internal sealed class DockManager : IDisposable {
                 if(profile.ShowIndicators)Bubble(g,new RectangleF(center-indicator/2,43,indicator,active?3:2.5f),active?white:Color.FromArgb(195,195,200));
             }break;
         case DockKind.Sound:
-            for(int i=0;i<3;i++){float x=(23.5f+38*i)*ratio,w=35*ratio;Bubble(g,new RectangleF(x-w/2,10,w,34),chip);SystemGlyph.Media(g,i,x,27,21,white);}break;
+            float track=width-55;Bubble(g,new RectangleF(9,24,track,6),Color.FromArgb(65,65,70));if(Volume>0)Bubble(g,new RectangleF(9,24,track*Volume/100f,6),white);DrawText(g,Volume<0?"—":Volume+"%",text,white,new RectangleF(width-43,3,39,35));SystemGlyph.Draw(g,SystemGlyph.ChevronDown,width/2,42,12,8,muted);break;
         case DockKind.Network:
             int icon=network?(networkWireless?SystemGlyph.Wifi:SystemGlyph.Ethernet):SystemGlyph.Offline;
             SystemGlyph.Draw(g,icon,width/2,19,23,21,network?white:muted);
@@ -535,29 +531,27 @@ internal sealed class DockManager : IDisposable {
     internal void Click(DockItem m,float x){
         float rawX=x;x=x*m.BaseWidth/m.Width;
         switch(m.Kind){
-        case DockKind.Start:Key(0x5B);break;
+        case DockKind.Start:host.ShowQuick(DockKind.Start);break;
         case DockKind.Apps:
             int i=DockAppLayout.Hit(rawX,apps.Apps.Count,m.Width);
             if(i==DockAppLayout.Limit&&apps.Apps.Count>DockAppLayout.Limit){ShowApps(null);break;}
             if(i>=0&&i<Math.Min(DockAppLayout.Limit,apps.Apps.Count)){
                 var group=apps.Apps[i];if(group.Windows.Count==1)OpenApps.Activate(group.Windows[0].Handle);else ShowApps(group);
             }break;
-        case DockKind.Sound:Key(x<44?(byte)0xAE:x<82?(byte)0xAD:(byte)0xAF);break;
-        case DockKind.Network:Open("ms-settings:network");break;
-        case DockKind.Power:Open("ms-settings:powersleep");break;
-        case DockKind.Clock:Open("ms-settings:dateandtime");break;
-        case DockKind.Translator:host.ShowTranslator();break;
+        case DockKind.Sound:host.ShowQuick(DockKind.Sound);break;
+        case DockKind.Network:host.ShowQuick(DockKind.Network);break;
+        case DockKind.Power:host.ShowQuick(DockKind.Power);break;
+        case DockKind.Clock:host.ShowQuick(DockKind.Clock);break;
+        case DockKind.Translator:host.ShowQuick(DockKind.Translator);break;
         }
     }
     private void ShowApps(DockApp selected){
         var entries=new List<Tuple<string,IntPtr>>();
         foreach(var app in apps.Apps){if(selected!=null&&selected.Key!=app.Key)continue;foreach(var w in app.Windows)entries.Add(Tuple.Create(w.Title,w.Handle));}
-        using(var dialog=new PillWindow("Open windows",new Size(500,410))){
-            dialog.Header("Open windows",500);var scroll=new Panel{AutoScroll=true,BackColor=PillButton.Ink};scroll.SetBounds(18,70,464,320);dialog.Controls.Add(scroll);
-            IntPtr target=IntPtr.Zero;int i=0;foreach(var entry in entries){
-                var local=entry;var b=new PillButton{Text=local.Item1,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(8,0,8,0)};
-                b.SetBounds(0,i++*44,436,38);b.Click+=delegate{target=local.Item2;dialog.DialogResult=DialogResult.OK;};scroll.Controls.Add(b);
-            }
+        using(var dialog=new QuickPanel("Open windows",new Size(460,435),Cursor.Position)){
+            IntPtr target=IntPtr.Zero;int page=0;var rows=new PillButton[7];Action update=delegate{for(int j=0;j<rows.Length;j++){int pos=page*7+j;rows[j].Visible=pos<entries.Count;if(pos<entries.Count)rows[j].Text=entries[pos].Item1;}};
+            for(int j=0;j<rows.Length;j++){int slot=j;rows[j]=dialog.Pill("",20,62+j*45,420,39,delegate{int pos=page*7+slot;if(pos<entries.Count){target=entries[pos].Item2;dialog.DialogResult=DialogResult.OK;}});rows[j].TextAlign=ContentAlignment.MiddleLeft;}
+            dialog.Pill("‹ Previous",20,390,205,35,delegate{page=Math.Max(0,page-1);update();});dialog.Pill("Next ›",235,390,205,35,delegate{if((page+1)*7<entries.Count)page++;update();});update();
             if(dialog.ShowDialog()==DialogResult.OK&&target!=IntPtr.Zero)OpenApps.Activate(target);
         }
     }
@@ -586,15 +580,15 @@ internal sealed class DockFloat:Form {
         if(applyingGlass)return;applyingGlass=true;glassReady=true;
         try{if(glass==null)glass=new GlassLayer(this,UpdateShape);glass.Configure(manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity,manager.Theme.NativeAcrylic);}
         finally{applyingGlass=false;}
-        UpdateShape();Invalidate();
+        UpdateShape();if(Visible&&glass!=null&&glass.Active)RenderGlass();Invalidate();
     }
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(glassReady&&!applyingGlass)ApplyTheme();}
     protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
     private void SyncGlass(){if(glass!=null)glass.Sync(Bounds,Rectangle.Empty,PanelRadius*manager.Scale);}
-    private void RenderGlass(){if(glass==null||!glass.Active)return;SyncGlass();glass.Present(delegate(Graphics g){PaintDock(g,true,glass.Native);});}
+    private void RenderGlass(){if(glass==null||!glass.Active)return;glass.Present(delegate(Graphics g){PaintDock(g,true,glass.Native);});SyncGlass();}
     protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
     protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncGlass();}
-    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(glass!=null&&glass.Active&&Visible)RenderGlass();else SyncGlass();}
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(Visible)WindowOrder.Raise(this,IntPtr.Zero);else if(manager!=null)manager.ClearHover(item);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void WndProc(ref Message m){
         if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}

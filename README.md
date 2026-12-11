@@ -47,3 +47,7 @@ Run `Start-Island.cmd` to compile the entire application with the Windows x64 .N
 The GitHub workflow builds the same executable and runs tiling geometry and refresh-cadence self-tests.
 
 The historical experimental native module is not loaded, compiled, or shipped by the unified app. It is not required for supported customization. upyay styles its own dock instead of overriding the native Windows taskbar's XAML. Native taskbar auto-hide is the only direct shell setting exposed here; the optional UAC helper does not elevate the main app. Visual and performance testing on the target Windows build remains necessary.
+
+
+## Quick panels
+Click Start for searchable Start-menu shortcuts, Network for nearby Wi-Fi and saved-profile connections, Sound for default output volume and session mixer, Clock for calendar/date notes and an in-app timer, and Translator for translation settings and Live Typer. Notes are saved under LocalAppData/upyay/notes. Timers run while upyay is open. The Wi-Fi list depends on Windows WLAN access (including location permission where required); new protected networks need an existing Windows profile. Admin PowerShell is started only via an explicit button and Windows UAC. The clock readout in the island is replaced by the launcher when an attached clock is present. Custom sliders and thin scroll controls replace the previous numeric stepper and translation scrollbars.

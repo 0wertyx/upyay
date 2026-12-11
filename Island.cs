@@ -67,7 +67,7 @@ internal sealed class Island : Form
     private static readonly Color Muted = Color.FromArgb(207,207,212);
     private static readonly Color Accent = Color.FromArgb(232,232,232);
     private readonly float scale;
-    private const int LogicalWidth = 348, MiniHeight = 54, ExpandedHeight = 205;
+    private const int LogicalWidth = 348, MiniHeight = 54, ExpandedHeight = 252;
     private static readonly byte[] MediaKeys = { 0xAE, 0xAD, 0xAF, 0xB1, 0xB3, 0xB0 };
     private static readonly string[] ActionNames = { "Volume down", "Mute / unmute", "Volume up", "Previous track", "Play / pause", "Next track" };
     private int hoveredAction = -1;
@@ -85,6 +85,9 @@ internal sealed class Island : Form
     private int battery = -1;
     private bool plugged;
     private IslandMenu popup;
+    private QuickPanel quickPanel;
+    private readonly ClockState clockState=new ClockState();
+    private bool OpeningPanel {get{return settingsOpen||quickPanel!=null||(translator!=null&&!translator.IsDisposed&&translator.Visible)||(typer!=null&&!typer.IsDisposed&&typer.Visible);}}
     private readonly DockManager modules;
     private DockItem pressedModule;
     private Point modulePressed, moduleGrab;
@@ -169,7 +172,7 @@ internal sealed class Island : Form
             }
             if(e.Button == MouseButtons.Left) {
                 int action=HitAction(e.Location);
-                if(action>=0) InvokeMedia(action); else if(e.X/scale-CoreOffset<49 && e.X/scale>=CoreOffset && e.Y<54*scale) ShowAppearance(); else Toggle();
+                if(action>=0) InvokeMedia(action); else {float x=e.X/scale-CoreOffset,y=e.Y/scale;if(expanded&&growth>.91&&y>=204&&y<=245){int tool=(int)((x-20)/104);if(x>=20&&x<328&&tool>=0&&tool<3)LaunchTool(tool);}else if(x>=0&&x<49&&y<54)ShowAppearance();else if(x>=49&&x<134&&y<54)ShowQuick(modules.Attached(DockKind.Clock)?DockKind.Start:DockKind.Clock);else if(x>=232&&x<310&&y<54)ShowQuick(DockKind.Power);else Toggle();}
             }
             else if(e.Button == MouseButtons.Right){
                 var item=modules.HitAttached(new PointF(e.X/scale,e.Y/scale));
@@ -212,10 +215,43 @@ internal sealed class Island : Form
             manuallyHidden = !manuallyHidden;
             if(!manuallyHidden) hoverUntil = clock.ElapsedMilliseconds + 1600;
         });
-        popup.Add("Task Manager", false, delegate { try { Process.Start("taskmgr.exe"); } catch { } });
+        popup.Add("Applications", false, delegate{ShowQuick(DockKind.Start);});
+        popup.Add("Task Manager", false, delegate{LaunchTool(0);});
+        popup.Add("Terminal", false, delegate{LaunchTool(1);});
+        popup.Add("PowerShell · Administrator", false, delegate{LaunchTool(2);});
         popup.Add("Exit", false, delegate { Close(); });
         popup.FormClosed += delegate { popup = null; hoverUntil = Math.Max(hoverUntil,clock.ElapsedMilliseconds+350); };
         popup.OpenAt(anchor);
+    }
+    private void LaunchTool(int tool){
+        if(tool==0){QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"taskmgr.exe"));return;}
+        if(tool==1){if(!QuickLaunch.Launch("wt.exe"))QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"cmd.exe"));return;}
+        if(tool==2)QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe"),true);
+    }
+    internal void ShowQuick(DockKind kind){
+        if(shuttingDown)return;
+        if(quickPanel!=null&&!quickPanel.IsDisposed)quickPanel.Close();
+        Point at=Cursor.Position;QuickPanel panel=null;
+        switch(kind){
+            case DockKind.Start:panel=new LauncherPanel(at);break;
+            case DockKind.Sound:panel=new SoundPanel(at,delegate{modules.UpdateVolume();Invalidate();});break;
+            case DockKind.Network:panel=new NetworkPanel(at);break;
+            case DockKind.Clock:panel=new CalendarPanel(at,clockState);break;
+            case DockKind.Power:
+                panel=new QuickPanel("Battery",new Size(330,177),at);
+                panel.LabelAt(battery<0?"No battery information":battery+"% · "+(plugged?"Charging / plugged in":"On battery"),20,60,290,38);
+                if(battery>=0){var bar=panel.Slider(20,106,290,34,0,100,battery,delegate{});bar.Enabled=false;}break;
+            case DockKind.Translator:
+                panel=new QuickPanel("Translation",new Size(340,234),at);
+                var p=panel;
+                p.LabelAt("Online translation · Local T9",20,59,300,25,true);
+                p.Pill("Translator & Live Select settings",20,92,300,40,delegate{p.Close();ShowTranslator();});
+                p.Pill("Live Typer / T9",20,139,300,40,delegate{p.Close();ShowTyper();},true);
+                p.LabelAt("Ctrl+Alt+T  ·  Ctrl+Alt+Y",20,187,300,30,true);break;
+        }
+        if(panel==null)return;
+        quickPanel=panel;panel.FormClosed+=delegate{if(quickPanel==panel)quickPanel=null;hoverUntil=clock.ElapsedMilliseconds+1200;};
+        RevealForDock();panel.Show();panel.Activate();
     }
     private void ShowWorkspace()
     {
@@ -289,10 +325,10 @@ internal sealed class Island : Form
         edgeHide=value.AutoHide;
         manuallyHidden=false;
         hoverUntil=clock.ElapsedMilliseconds+1600;
-        Region old=Region; Region=null; if(old!=null) old.Dispose();
+        if(glass==null||!glass.Active){Region old=Region; Region=null; if(old!=null) old.Dispose();}
         LayoutFrame();
         if(modules!=null)modules.UpdateTheme();
-        Invalidate();
+        if(Visible&&glass!=null&&glass.Active)RenderGlass();Invalidate();
     }
     private void ApplyGlass(){
         if(applyingGlass)return;glassReady=true;applyingGlass=true;
@@ -308,10 +344,10 @@ internal sealed class Island : Form
         Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*scale),(int)Math.Round(LogicalWidth*scale),(int)Math.Round(MiniHeight*scale),appearance.NativeAcrylic?(int)Math.Round(10*scale):0,out header,out body);
         glass.Sync(header,body,PanelRadius*scale);
     }
-    private void RenderGlass(){if(glass==null||!glass.Active)return;SyncGlass();glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);});}
+    private void RenderGlass(){if(glass==null||!glass.Active)return;glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);});SyncGlass();}
     protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
     protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncGlass();}
-    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(glass!=null&&glass.Active&&Visible)RenderGlass();else SyncGlass();}
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(Visible)WindowOrder.Raise(this,IntPtr.Zero);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void WndProc(ref Message m){
         if(m.Msg==0x0312&&m.WParam.ToInt32()==TranslatorHotkey){OpenTranslator(true);m.Result=IntPtr.Zero;return;}
@@ -386,6 +422,7 @@ internal sealed class Island : Form
         long now = clock.ElapsedMilliseconds;
         double dt = Math.Max(1,Math.Min(100,now-lastFrame));
         lastFrame = now;
+        if(clockState.Expired()){System.Media.SystemSounds.Asterisk.Play();tray.ShowBalloonTip(3500,"upyay timer","Time is up.",ToolTipIcon.Info);}
         if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
         if(now-lastFullscreenCheck>=150) {
             bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous)modules.SetFullscreen(fullscreen);
@@ -405,9 +442,9 @@ internal sealed class Island : Form
         bool atEdge = overX && p.Y>=screen.Top && p.Y<=screen.Top+Math.Max(3,(int)(4*scale));
         bool overIsland = reveal>0.05 && overX && p.Y>=screen.Top &&
             p.Y<=screen.Top+(int)((MiniHeight+(ExpandedHeight-MiniHeight)*growth+12)*scale);
-        if(atEdge || overIsland || popup!=null || modules.Dragging) hoverUntil=now+700;
+        if(atEdge || overIsland || popup!=null || OpeningPanel || modules.Dragging) hoverUntil=now+700;
         bool show = !manuallyHidden && !fullscreen && (!edgeHide || now<hoverUntil);
-        if((popup!=null || modules.Dragging) && !manuallyHidden) show=true;
+        if((popup!=null || OpeningPanel || modules.Dragging) && !manuallyHidden) show=true;
         double oldR=reveal, oldG=growth;
         reveal=slide.Step(show?1:0,now,show?480:420);
         growth=stretch.Step(expanded?1:0,now,420);
@@ -575,14 +612,12 @@ internal sealed class Island : Form
         g.TranslateTransform(CoreOffset,0);
         SystemGlyph.Draw(g,SystemGlyph.Moon,26,27,22,22,White);
         Divider(g,49);
-        TextAt(g,DateTime.Now.ToString("HH:mm"),main,White,61,10);
-        TextAt(g,DateTime.Now.ToString("dd MMM",CultureInfo.InvariantCulture),small,Muted,61,30);
+        if(modules.Attached(DockKind.Clock)){TextAt(g,"Apps",main,White,61,10);TextAt(g,"Launcher",small,Muted,61,30);}else{TextAt(g,DateTime.Now.ToString("HH:mm"),main,White,61,10);TextAt(g,DateTime.Now.ToString("dd MMM",CultureInfo.InvariantCulture),small,Muted,61,30);}
         Divider(g,134);
         TextAt(g,"RAM",tiny,Muted,144,21);
         TextAt(g,ramUsed.ToString("0.0",CultureInfo.InvariantCulture)+" GB",main,White,171,16);
         Divider(g,232);
-        SystemGlyph.Draw(g,SystemGlyph.Battery(battery,plugged),254,27,21,15,White);
-        TextAt(g,battery<0?"—":battery+"%",main,White,267,16);
+        if(!modules.Attached(DockKind.Power)){SystemGlyph.Draw(g,SystemGlyph.Battery(battery,plugged),254,27,21,15,White);TextAt(g,battery<0?"—":battery+"%",main,White,267,16);}else TextAt(g,"Power",main,White,243,16);
         SystemGlyph.Draw(g,growth>.5?SystemGlyph.ChevronUp:SystemGlyph.ChevronDown,328,27,12,10,White);
         if(growth>0.02) {
             using(var clip=Round(new RectangleF(0,0,LogicalWidth,h),PanelRadius)) g.SetClip(clip,CombineMode.Intersect);
@@ -591,6 +626,7 @@ internal sealed class Island : Form
             Meter(g,"CPU",Math.Round(cpu).ToString()+"%",cpu/100,190,70);
             using(var p=new Pen(Color.FromArgb(49,49,49))) g.DrawLine(p,18,132,330,132);
             for(int i=0;i<MediaKeys.Length;i++) DrawAction(g,i);
+            string[] tools={"Task mgr","Terminal","PS admin"};for(int n=0;n<3;n++){var rect=new RectangleF(20+n*104,205,100,36);FillRound(g,rect,18,Color.FromArgb(35,255,255,255));float tw=g.MeasureString(tools[n],small).Width;TextAt(g,tools[n],small,White,rect.X+(rect.Width-tw)/2,rect.Y+11);}
             if(growth>0.95 && hoveredAction>=0){string name=ActionNames[hoveredAction];float width=g.MeasureString(name,tiny).Width;TextAt(g,name,tiny,Muted,(LogicalWidth-width)/2,187);}
         }
     }
@@ -600,6 +636,7 @@ internal sealed class Island : Form
             timer.Stop(); timer.Dispose(); if(frames!=null) frames.Dispose();
             if(glass!=null){glass.Dispose();glass=null;}
             if(popup!=null) { popup.Close(); popup=null; }
+            if(quickPanel!=null){quickPanel.Close();quickPanel=null;}
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
             if(translator!=null&&!translator.IsDisposed)translator.Close();
@@ -627,7 +664,7 @@ internal sealed class IslandMenu : Form
         ShowInTaskbar=false; TopMost=true; BackColor=Color.FromArgb(15,15,15);
         if(icon!=null) Icon=icon;
         AutoScaleMode=AutoScaleMode.None;
-        KeyPreview=true; Opacity=0.02;
+        KeyPreview=true; Opacity=1;
         KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape) Close(); };
         Deactivate+=delegate { if(!closing) Close(); };
         fade=new FramePump(this,delegate { Opacity=0.02+0.98*Island.Smooth(fadeClock.ElapsedMilliseconds/220.0); if(Opacity>=1) fade.Stop(); });
@@ -636,18 +673,18 @@ internal sealed class IslandMenu : Form
     public void Add(string label,bool selected,Action action)
     {
         var b=new PillButton { Text=label, Selected=selected, Font=itemFont, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(Px(13),0,Px(8),0) };
-        b.Bounds=new Rectangle(Px(8),Px(8+count*38),Px(244),Px(34));
+        b.Bounds=new Rectangle(Px(8),Px(8+count*35),Px(274),Px(31));
         b.Click+=delegate { Close(); action(); };
         Controls.Add(b); count++;
     }
     public void OpenAt(Point point)
     {
-        Size=new Size(Px(260),Px(16+count*38));
+        Size=new Size(Px(290),Px(16+count*35));
         var work=Screen.FromPoint(point).WorkingArea;
         Location=new Point(Math.Max(work.Left,Math.Min(point.X,work.Right-Width)),
             Math.Max(work.Top,Math.Min(point.Y+Px(7),work.Bottom-Height)));
         using(var p=Island.Round(new RectangleF(0,0,Width,Height),13*scale)) Region=new Region(p);
-        Show(); Activate(); fadeClock.Restart(); fade.Start();
+        Show(); Activate();
     }
     protected override void OnPaint(PaintEventArgs e)
     {

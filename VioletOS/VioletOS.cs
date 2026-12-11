@@ -109,6 +109,9 @@ namespace VioletOS {
             if(word.Read("Привет мир!")!="мир"||word.Replace("Привет мир!","world")!="Привет world!")return 50;
             var culture=new System.Globalization.CultureInfo("pl-PL");
             if(LocalSpelling.ResolveTag("system","",culture)!="pl-PL"||LocalSpelling.ResolveTag("ru","",culture)!="ru-RU")return 51;
+            if(PillSlider.Map(8,116,0,100)!=0||PillSlider.Map(108,116,0,100)!=100||PillSlider.Map(58,116,0,100)!=50)return 52;
+            if(PillSlider.Map(-10,116,55,100)!=55||PillSlider.Map(200,116,55,100)!=100)return 53;
+            var countdown=new ClockState{Deadline=DateTime.UtcNow.AddSeconds(-1)};if(!countdown.Expired()||countdown.Deadline.HasValue)return 54;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
