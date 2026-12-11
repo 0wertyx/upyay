@@ -125,18 +125,96 @@ internal sealed class ClockState {
     internal static string Read(DateTime date){try{return File.ReadAllText(PathFor(date));}catch{return "";}}
     internal static bool Save(DateTime date,string note){try{Directory.CreateDirectory(Folder);File.WriteAllText(PathFor(date),note);return true;}catch{return false;}}
 }
+// A dock flyout, not a desktop dialog. Keep the existing WinForms input controls
+// over a compositor backdrop and match the selected pill's glass/tint profile.
 internal class QuickPanel:PillWindow {
-    internal QuickPanel(string name,Size size,Point anchor):base(name,size){
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    GlassBackdrop backdrop;
+    AppearanceSettings skin;
+    Rectangle anchor;
+    FramePump motion;
+    readonly Stopwatch animation=new Stopwatch();
+    int slideOffset;
+    bool opened,disposing,closing,placing;
+    internal QuickPanel(string name,Size size,Point point):base(name,size){
         TopMost=true;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
-        Rectangle work=Screen.FromPoint(anchor).WorkingArea;
-        int x=Math.Max(work.Left,Math.Min(anchor.X-Width/2,work.Right-Width)),y=anchor.Y+35;
-        if(y+Height>work.Bottom)y=anchor.Y-Height-35;
-        Location=new Point(x,Math.Max(work.Top,Math.Min(y,work.Bottom-Height)));
-        Header(name,size.Width);
+        // These are compact section captions, never draggable title bars.
+        var caption=LabelAt(name.ToUpperInvariant(),20,9,size.Width-40,35,true);
+        caption.Font=new Font(Font.FontFamily,10,FontStyle.Bold);
+        caption.ForeColor=Color.FromArgb(218,218,226);
+        Attach(new Rectangle(point.X,point.Y,1,1),AppearanceSettings.Load());
+        Deactivate+=delegate{
+            if(!opened||closing||disposing)return;
+            try{BeginInvoke((Action)delegate{if(!IsDisposed&&Visible&&!ContainsFocus&&Form.ActiveForm!=this)Close();});}catch(InvalidOperationException){}
+        };
+        FormClosing+=delegate{closing=true;if(motion!=null)motion.Stop();if(backdrop!=null)backdrop.Hide();};
+    }
+    internal static Rectangle Place(Rectangle source,Size size,Rectangle work){
+        int x=Math.Max(work.Left,Math.Min(source.Left+(source.Width-size.Width)/2,work.Right-size.Width));
+        int gap=3;
+        bool above=source.Top+source.Height/2>work.Top+work.Height/2;
+        int y=above?source.Top-size.Height-gap:source.Bottom+gap;
+        if(!above&&y+size.Height>work.Bottom&&source.Top-gap-size.Height>=work.Top)y=source.Top-gap-size.Height;
+        else if(above&&y<work.Top&&source.Bottom+gap+size.Height<=work.Bottom)y=source.Bottom+gap;
+        y=Math.Max(work.Top,Math.Min(y,work.Bottom-size.Height));
+        return new Rectangle(x,y,size.Width,size.Height);
+    }
+    internal void Attach(Rectangle source,AppearanceSettings theme){
+        anchor=source;skin=theme.Copy();BackColor=skin.Background;
+        // The tint is stable from the first frame; never fade the foreground to zero.
+        Opacity=skin.Glass?Math.Max(.70,Math.Min(.84,.60+skin.Opacity*.0024)):1;
+        Reposition();Shape();
+    }
+    void Shape(){
+        if(skin==null||Width<3||Height<3)return;
+        float radius=skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;
+        using(var path=Island.Round(new RectangleF(0,0,Width,Height),Math.Min(radius,Height/2f))){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}
+    }
+    Rectangle Destination(){return Place(anchor,Size,Screen.FromRectangle(anchor).WorkingArea);}
+    void Reposition(){
+        if(placing||skin==null||anchor.IsEmpty)return;
+        placing=true;try{Rectangle dest=Destination();Location=new Point(dest.X,dest.Y+slideOffset);}finally{placing=false;}
+    }
+    void SyncBackdrop(){
+        if(disposing||closing||skin==null||backdrop==null||!Visible||!IsHandleCreated)return;
+        float radius=skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;
+        if(!backdrop.Shape(Bounds,Rectangle.Empty,radius)){backdrop.Dispose();backdrop=null;Opacity=1;return;}
+        if(!backdrop.Visible){backdrop.Bounds=Bounds;backdrop.Show();}
+        SetWindowPos(backdrop.Handle,Handle,Left,Top,Width,Height,0x10|0x40);
+    }
+    protected override void OnShown(EventArgs e){
+        base.OnShown(e);opened=true;
+        if(skin!=null&&skin.Glass){
+            try{backdrop=new GlassBackdrop(skin.NativeAcrylic);if(!backdrop.Prepare()){backdrop.Dispose();backdrop=null;Opacity=1;}else SyncBackdrop();}
+            catch{if(backdrop!=null){backdrop.Dispose();backdrop=null;}Opacity=1;}
+        }
+        // Short translation, not a distracting fade. Content is visible throughout.
+        Rectangle dest=Destination();slideOffset=dest.Top>=anchor.Bottom?-8:8;Reposition();SyncBackdrop();
+        animation.Restart();motion=new FramePump(this,delegate{
+            double t=Math.Min(1,animation.Elapsed.TotalMilliseconds/155.0);
+            slideOffset=(int)Math.Round((dest.Top>=anchor.Bottom?-8:8)*(1-Island.Smooth(t)));
+            Reposition();if(t>=1)motion.Stop();
+        });motion.Start();
+    }
+    protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncBackdrop();}
+    protected override void OnResize(EventArgs e){base.OnResize(e);if(skin!=null){Shape();Reposition();SyncBackdrop();}}
+    protected override void OnPaint(PaintEventArgs e){
+        // Paint just the optical edge and compact separator; child controls use the same tint.
+        if(Width<3||Height<3)return;var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        Color rim=skin==null?PillButton.Edge:skin.Border;
+        float radius=skin==null?27:skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;
+        var rect=new RectangleF(.8f,.8f,Width-1.6f,Height-1.6f);
+        using(var path=Island.Round(rect,Math.Min(radius,Height/2f)))
+        using(var brush=new LinearGradientBrush(rect,Color.FromArgb(210,GlassEffect.Rim(rim)),Color.FromArgb(95,rim),90f))
+        using(var pen=new Pen(brush,1.1f))g.DrawPath(pen,path);
+        if(Width>44&&Height>53)using(var pen=new Pen(Color.FromArgb(52,255,255,255)))g.DrawLine(pen,20,49,Width-20,49);
     }
     internal TextBox Field(int x,int y,int w,int h,string text,bool multiline=false){
-        var field=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11),Text=text,Multiline=multiline,MaxLength=8000};
-        field.SetBounds(x,y,w,h);Controls.Add(field);return field;
+        var field=new PillTextBox{BorderStyle=BorderStyle.None,BackColor=Color.FromArgb(34,34,39),ForeColor=PillButton.White,Font=new Font("Segoe UI",11),Text=text,Multiline=multiline,MaxLength=8000};
+        if(multiline)field.Attach(this,x,y,w,h);else{field.SetBounds(x,y,w,h);Controls.Add(field);}return field;
+    }
+    protected override void Dispose(bool disposing){
+        if(disposing&&!this.disposing){this.disposing=true;if(motion!=null){motion.Dispose();motion=null;}if(backdrop!=null){backdrop.Dispose();backdrop=null;}}base.Dispose(disposing);
     }
 }
 internal sealed class LauncherPanel:QuickPanel {
@@ -162,7 +240,7 @@ internal sealed class SoundPanel:QuickPanel {
     int page;bool expanded;
     internal SoundPanel(Point anchor,Action changed):base("Volume",new Size(360,157),anchor){
         int n=AudioControls.GetMaster();master=LabelAt(n<0?"—":n+"%",284,61,55,33);volume=Slider(20,61,260,33,0,100,Math.Max(0,n),v=>{if(AudioControls.SetMaster(v)){master.Text=v+"%";changed();}});volume.Enabled=n>=0;
-        var expand=Pill("⌄  Application mixer",20,103,320,36,delegate{expanded=!expanded;ClientSize=new Size(360,expanded?451:157);var work=Screen.FromControl(this).WorkingArea;if(Bottom>work.Bottom)Top=Math.Max(work.Top,work.Bottom-Height);RefreshRows();});
+        var expand=Pill("⌄  Application mixer",20,103,320,36,delegate{expanded=!expanded;ClientSize=new Size(360,expanded?451:157);RefreshRows();});
         state=LabelAt("",20,147,320,24,true);for(int i=0;i<names.Length;i++){int index=i;names[i]=LabelAt("",20,176+i*45,125,34);percents[i]=LabelAt("",293,176+i*45,47,34);
             sliders[i]=Slider(147,176+i*45,143,34,0,100,0,v=>{int pos=page*5+index;if(pos<sessions.Count&&sessions[pos].Set(v))percents[index].Text=v+"%";});
         }

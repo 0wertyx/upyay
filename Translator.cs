@@ -247,15 +247,14 @@ internal static class ForegroundSelection {
 internal sealed class SelectionPopup : PillWindow {
     readonly Label caption;
     readonly PillTextBox result;
-    readonly PillButton close,copy;
+    readonly PillButton copy;
     string translated;
     internal SelectionPopup():base("upyay · selected translation",new Size(430,158)){
         ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
-        caption=LabelAt("ONLINE TRANSLATION",16,9,335,25,true);
-        close=Pill("×",378,8,38,30,Hide);
+        caption=LabelAt("ONLINE TRANSLATION",16,9,398,25,true);
         result=new PillTextBox{Multiline=true,ReadOnly=true,WordWrap=true,TabStop=false,BorderStyle=BorderStyle.None,BackColor=PillButton.Ink,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
         result.Attach(this,16,39,398,75);
-        copy=Pill("Copy",16,119,80,28,delegate{if(!String.IsNullOrEmpty(translated))try{Clipboard.SetText(translated);}catch{}});
+        copy=Pill("Copy",16,119,80,28,delegate{if(!String.IsNullOrEmpty(translated))try{Clipboard.SetText(translated);Hide();}catch{}});
         KeyPreview=false;
     }
     protected override bool ShowWithoutActivation{get{return true;}}
@@ -323,6 +322,7 @@ internal sealed class LiveSelectController:IDisposable {
         bool drag=Math.Abs(point.X-start.X)>2||Math.Abs(point.Y-start.Y)>2;
         bool doubleClick=now-lastReleaseAt<=SystemInformation.DoubleClickTime&&Math.Abs(point.X-lastRelease.X)<=Math.Max(8,SystemInformation.DoubleClickSize.Width)&&Math.Abs(point.Y-lastRelease.Y)<=Math.Max(8,SystemInformation.DoubleClickSize.Height);
         lastReleaseAt=now;lastRelease=point;
+        if(popup!=null&&popup.Visible&&!popup.Bounds.Contains(point))popup.Hide();
         var fg=ForegroundSelection.GetForegroundWindow();
         if(!ForegroundSelection.AtForeground(fg,point))return;
         if(popup!=null)popup.Hide();

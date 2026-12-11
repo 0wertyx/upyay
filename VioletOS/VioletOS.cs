@@ -112,6 +112,8 @@ namespace VioletOS {
             if(PillSlider.Map(8,116,0,100)!=0||PillSlider.Map(108,116,0,100)!=100||PillSlider.Map(58,116,0,100)!=50)return 52;
             if(PillSlider.Map(-10,116,55,100)!=55||PillSlider.Map(200,116,55,100)!=100)return 53;
             var countdown=new ClockState{Deadline=DateTime.UtcNow.AddSeconds(-1)};if(!countdown.Expired()||countdown.Deadline.HasValue)return 54;
+            var belowDock=QuickPanel.Place(new Rectangle(960,8,72,54),new Size(400,430),new Rectangle(0,0,1920,1080));if(belowDock.Top!=65||belowDock.Left!=796)return 55;
+            var aboveDock=QuickPanel.Place(new Rectangle(1880,1010,40,54),new Size(360,157),new Rectangle(0,0,1920,1080));if(aboveDock.Bottom!=1007||aboveDock.Right!=1920)return 56;
             return 0;
         }
         [STAThread] static int Main(string[] args) {

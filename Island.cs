@@ -85,7 +85,7 @@ internal sealed class Island : Form
     private int battery = -1;
     private bool plugged;
     private IslandMenu popup;
-    private QuickPanel quickPanel;
+    private QuickPanel quickPanel;private DockKind? quickKind;
     private readonly ClockState clockState=new ClockState();
     private bool OpeningPanel {get{return settingsOpen||quickPanel!=null||(translator!=null&&!translator.IsDisposed&&translator.Visible)||(typer!=null&&!typer.IsDisposed&&typer.Visible);}}
     private readonly DockManager modules;
@@ -172,7 +172,7 @@ internal sealed class Island : Form
             }
             if(e.Button == MouseButtons.Left) {
                 int action=HitAction(e.Location);
-                if(action>=0) InvokeMedia(action); else {float x=e.X/scale-CoreOffset,y=e.Y/scale;if(expanded&&growth>.91&&y>=204&&y<=245){int tool=(int)((x-20)/104);if(x>=20&&x<328&&tool>=0&&tool<3)LaunchTool(tool);}else if(x>=0&&x<49&&y<54)ShowAppearance();else if(x>=49&&x<134&&y<54)ShowQuick(modules.Attached(DockKind.Clock)?DockKind.Start:DockKind.Clock);else if(x>=232&&x<310&&y<54)ShowQuick(DockKind.Power);else Toggle();}
+                if(action>=0) InvokeMedia(action); else {float x=e.X/scale-CoreOffset,y=e.Y/scale;if(expanded&&growth>.91&&y>=204&&y<=245){int tool=(int)((x-20)/104);if(x>=20&&x<328&&tool>=0&&tool<3)LaunchTool(tool);}else if(x>=0&&x<49&&y<54)ShowAppearance();else if(x>=49&&x<134&&y<54)ShowQuick(modules.Attached(DockKind.Clock)?DockKind.Start:DockKind.Clock,CoreAnchor(49,85),appearance);else if(x>=232&&x<310&&y<54)ShowQuick(DockKind.Power,CoreAnchor(232,78),appearance);else Toggle();}
             }
             else if(e.Button == MouseButtons.Right){
                 var item=modules.HitAttached(new PointF(e.X/scale,e.Y/scale));
@@ -221,17 +221,19 @@ internal sealed class Island : Form
         popup.Add("PowerShell · Administrator", false, delegate{LaunchTool(2);});
         popup.Add("Exit", false, delegate { Close(); });
         popup.FormClosed += delegate { popup = null; hoverUntil = Math.Max(hoverUntil,clock.ElapsedMilliseconds+350); };
-        popup.OpenAt(anchor);
+        popup.OpenAt(anchor,appearance);
     }
     private void LaunchTool(int tool){
         if(tool==0){QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"taskmgr.exe"));return;}
         if(tool==1){if(!QuickLaunch.Launch("wt.exe"))QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"cmd.exe"));return;}
         if(tool==2)QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe"),true);
     }
-    internal void ShowQuick(DockKind kind){
+    private Rectangle CoreAnchor(int x,int w){return new Rectangle(Left+(int)Math.Round((CoreOffset+x)*scale),Top,(int)Math.Round(w*scale),(int)Math.Round(MiniHeight*scale));}
+    internal void ShowQuick(DockKind kind){Point point=Cursor.Position;ShowQuick(kind,new Rectangle(point.X,point.Y,1,1),appearance);}
+    internal void ShowQuick(DockKind kind,Rectangle anchor,AppearanceSettings theme){
         if(shuttingDown)return;
-        if(quickPanel!=null&&!quickPanel.IsDisposed)quickPanel.Close();
-        Point at=Cursor.Position;QuickPanel panel=null;
+        if(quickPanel!=null&&!quickPanel.IsDisposed){bool same=quickKind==kind;quickPanel.Close();if(same)return;}
+        Point at=new Point(anchor.Left+anchor.Width/2,anchor.Top+anchor.Height/2);QuickPanel panel=null;
         switch(kind){
             case DockKind.Start:panel=new LauncherPanel(at);break;
             case DockKind.Sound:panel=new SoundPanel(at,delegate{modules.UpdateVolume();Invalidate();});break;
@@ -250,7 +252,7 @@ internal sealed class Island : Form
                 p.LabelAt("Ctrl+Alt+T  ·  Ctrl+Alt+Y",20,187,300,30,true);break;
         }
         if(panel==null)return;
-        quickPanel=panel;panel.FormClosed+=delegate{if(quickPanel==panel)quickPanel=null;hoverUntil=clock.ElapsedMilliseconds+1200;};
+        panel.Attach(anchor,theme);quickPanel=panel;quickKind=kind;panel.FormClosed+=delegate{if(quickPanel==panel){quickPanel=null;quickKind=null;}hoverUntil=clock.ElapsedMilliseconds+1200;};
         RevealForDock();panel.Show();panel.Activate();
     }
     private void ShowWorkspace()
@@ -350,6 +352,8 @@ internal sealed class Island : Form
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(glass!=null&&glass.Active&&Visible)RenderGlass();else SyncGlass();}
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(Visible)WindowOrder.Raise(this,IntPtr.Zero);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void WndProc(ref Message m){
+        // A dock click must not steal focus before its flyout receives the toggle.
+        if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
         if(m.Msg==0x0312&&m.WParam.ToInt32()==TranslatorHotkey){OpenTranslator(true);m.Result=IntPtr.Zero;return;}
         if(m.Msg==0x0312&&m.WParam.ToInt32()==TyperHotkey){ShowTyper();m.Result=IntPtr.Zero;return;}
         if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
@@ -649,53 +653,16 @@ internal sealed class Island : Form
         base.Dispose(disposing);
     }
 }
-internal sealed class IslandMenu : Form
-{
-    private readonly float scale;
-    private readonly FramePump fade;
-    private readonly Stopwatch fadeClock = new Stopwatch();
-    private readonly Font itemFont = new Font("Segoe UI",12,FontStyle.Regular,GraphicsUnit.Pixel);
-    private int count;
-    private bool closing;
-    public IslandMenu(float scale,System.Drawing.Icon icon)
-    {
-        this.scale=scale;
-        FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.Manual;
-        ShowInTaskbar=false; TopMost=true; BackColor=Color.FromArgb(15,15,15);
-        if(icon!=null) Icon=icon;
-        AutoScaleMode=AutoScaleMode.None;
-        KeyPreview=true; Opacity=1;
-        KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape) Close(); };
-        Deactivate+=delegate { if(!closing) Close(); };
-        fade=new FramePump(this,delegate { Opacity=0.02+0.98*Island.Smooth(fadeClock.ElapsedMilliseconds/220.0); if(Opacity>=1) fade.Stop(); });
+// Context menus use the same anchored flyout treatment as the dock modules.
+internal sealed class IslandMenu : QuickPanel {
+    int count;
+    internal IslandMenu(float scale,System.Drawing.Icon icon):base("Quick actions",new Size(292,140),Cursor.Position){if(icon!=null)Icon=icon;}
+    public void Add(string label,bool selected,Action action){
+        var b=Pill(label,10,57+count*35,272,32,delegate{Close();action();},selected);
+        b.TextAlign=ContentAlignment.MiddleLeft;b.Padding=new Padding(8,0,8,0);count++;
     }
-    private int Px(float n) { return (int)Math.Round(n*scale); }
-    public void Add(string label,bool selected,Action action)
-    {
-        var b=new PillButton { Text=label, Selected=selected, Font=itemFont, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(Px(13),0,Px(8),0) };
-        b.Bounds=new Rectangle(Px(8),Px(8+count*35),Px(274),Px(31));
-        b.Click+=delegate { Close(); action(); };
-        Controls.Add(b); count++;
-    }
-    public void OpenAt(Point point)
-    {
-        Size=new Size(Px(290),Px(16+count*35));
-        var work=Screen.FromPoint(point).WorkingArea;
-        Location=new Point(Math.Max(work.Left,Math.Min(point.X,work.Right-Width)),
-            Math.Max(work.Top,Math.Min(point.Y+Px(7),work.Bottom-Height)));
-        using(var p=Island.Round(new RectangleF(0,0,Width,Height),13*scale)) Region=new Region(p);
-        Show(); Activate();
-    }
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var p=Island.Round(new RectangleF(.5f,.5f,Width-1,Height-1),13*scale))
-        using(var pen=new Pen(Color.FromArgb(64,64,64))) e.Graphics.DrawPath(pen,p);
-    }
-    protected override void OnFormClosing(FormClosingEventArgs e) { closing=true; base.OnFormClosing(e); }
-    protected override void Dispose(bool disposing) {
-        if(disposing){ if(fade!=null) fade.Dispose(); itemFont.Dispose(); }
-        base.Dispose(disposing);
+    public void OpenAt(Point point){OpenAt(point,AppearanceSettings.Load());}
+    internal void OpenAt(Point point,AppearanceSettings theme){
+        ClientSize=new Size(292,66+count*35);Attach(new Rectangle(point.X,point.Y,1,1),theme);Show();Activate();
     }
 }

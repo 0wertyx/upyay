@@ -74,12 +74,13 @@ internal class PillButton : Button {
         var g=e.Graphics;g.Clear(Parent==null?Ink:Parent.BackColor); g.SmoothingMode=SmoothingMode.AntiAlias;
         if(Width<3||Height<3)return;
         var r=new RectangleF(1,1,Width-2,Height-2);
-        Color fill=FillColor??(selected?Color.FromArgb(225,225,230):down?Color.FromArgb(67,67,72):hover?Color.FromArgb(47,47,51):Surface);
+        bool flyout=Parent is QuickPanel;Color baseTint=Parent==null?Ink:Parent.BackColor;
+        Color fill=FillColor??(selected?Color.FromArgb(225,225,230):flyout?down?ControlPaint.Light(baseTint,.22f):hover?ControlPaint.Light(baseTint,.14f):baseTint:down?Color.FromArgb(67,67,72):hover?Color.FromArgb(47,47,51):Surface);
         Color fg=TextColor??(selected?Ink:White);
         using(var path=Island.Round(r,r.Height/2))
         using(var brush=new SolidBrush(fill))
         using(var pen=new Pen(Focused?White:selected?Color.FromArgb(238,238,240):Edge)) {
-            g.FillPath(brush,path);g.DrawPath(pen,path);
+            g.FillPath(brush,path);if(!flyout||selected||hover||down||Focused||FillColor.HasValue)g.DrawPath(pen,path);
         }
         var flags=TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
         flags|=TextAlign==ContentAlignment.MiddleLeft?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter;
@@ -103,7 +104,7 @@ internal sealed class PillSlider : Control {
     protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture)held=false;}
     protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Parent==null?PillButton.Ink:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;float w=Math.Max(1,Width-16),y=Height/2f,x=8+w*(Value-min)/Math.Max(1f,max-min);
         using(var path=Island.Round(new RectangleF(8,y-4,w,8),4))using(var b=new SolidBrush(PillButton.Edge))g.FillPath(b,path);
-        if(x>8)using(var path=Island.Round(new RectangleF(8,y-4,x-8,8),4))using(var b=new SolidBrush(Color.FromArgb(188,163,255)))g.FillPath(b,path);
+        if(x>8)using(var path=Island.Round(new RectangleF(8,y-4,x-8,8),4))using(var b=new SolidBrush(Parent is QuickPanel?PillButton.White:Color.FromArgb(188,163,255)))g.FillPath(b,path);
         using(var b=new SolidBrush(PillButton.White))g.FillEllipse(b,x-6,y-6,12,12);
         if(Focused)using(var p=new Pen(Color.FromArgb(188,163,255)))g.DrawEllipse(p,x-7,y-7,14,14);
     }
@@ -117,6 +118,7 @@ internal sealed class PillChoice:PillButton {
     void Choose(){
         int chosen=-1,page=Math.Max(0,index/7);var anchor=PointToScreen(new Point(Width/2,Height/2));
         using(var dialog=new QuickPanel("Language",new Size(300,416),anchor)){
+            dialog.Attach(RectangleToScreen(ClientRectangle),AppearanceSettings.Load());
             var rows=new PillButton[7];Action update=delegate{for(int j=0;j<rows.Length;j++){int pos=page*7+j;rows[j].Visible=pos<Items.Count;if(pos<Items.Count){rows[j].Text=Items[pos].ToString();rows[j].Selected=pos==index;}}};
             for(int j=0;j<rows.Length;j++){int slot=j;rows[j]=dialog.Pill("",18,62+j*43,264,38,delegate{chosen=page*7+slot;dialog.DialogResult=DialogResult.OK;});}
             dialog.Pill("‹",18,370,125,34,delegate{page=Math.Max(0,page-1);update();});dialog.Pill("›",157,370,125,34,delegate{if((page+1)*7<Items.Count)page++;update();});
