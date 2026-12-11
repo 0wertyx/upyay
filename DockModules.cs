@@ -108,6 +108,10 @@ internal sealed class OpenApps : IDisposable {
 
 // Pure horizontal lane solver. Only two resting Y positions are valid.
 internal static class DockEdgeLayout {
+    internal static int RowStart(Rectangle bounds,int width,int gap,int alignment){
+        int left=bounds.Left+gap,right=Math.Max(left,bounds.Right-gap-width);
+        return alignment==0?left:alignment==2?right:Math.Max(left,Math.Min(right,bounds.Left+(bounds.Width-width)/2));
+    }
     internal static bool PreferTop(Rectangle work,int pointerY){return pointerY-work.Top<work.Height/2;}
     internal static bool TryPlace(Rectangle work,int width,int height,int desiredX,bool top,int gap,List<Rectangle> obstacles,out Rectangle result){
         result=Rectangle.Empty;
@@ -139,11 +143,28 @@ internal static class DockMotion {
         return new Rectangle(a.X+(int)Math.Round((b.X-a.X)*t),a.Y+(int)Math.Round((b.Y-a.Y)*t),a.Width+(int)Math.Round((b.Width-a.Width)*t),a.Height+(int)Math.Round((b.Height-a.Height)*t));
     }
 }
+internal sealed class DockProfile {
+    internal AppearanceSettings Theme;
+    internal int Alignment=1,IconPercent=100;
+    internal bool Top,ShowIndicators=true;
+    internal DockProfile(AppearanceSettings initial){Theme=initial.Copy();}
+    internal string Serialize(){
+        return "dock,"+Alignment+","+(Top?1:0)+","+IconPercent+","+(ShowIndicators?1:0)+","+Theme.Radius+","+Theme.Opacity+","+(Theme.Glass?1:0)+","+(Theme.NativeAcrylic?1:0)+","+Theme.Background.ToArgb()+","+Theme.Border.ToArgb();
+    }
+    internal bool Read(string[] fields){
+        if(fields.Length!=11||fields[0]!="dock")return false;
+        int[] v=new int[10];for(int i=0;i<v.Length;i++)if(!int.TryParse(fields[i+1],out v[i]))return false;
+        Alignment=Math.Max(0,Math.Min(2,v[0]));Top=v[1]!=0;IconPercent=Math.Max(75,Math.Min(125,v[2]));ShowIndicators=v[3]!=0;
+        Theme.Radius=Math.Max(4,Math.Min(27,v[4]));Theme.Opacity=Math.Max(55,Math.Min(100,v[5]));Theme.Glass=v[6]!=0;Theme.NativeAcrylic=Theme.Glass&&v[7]!=0;
+        Theme.Background=Color.FromArgb(v[8]);Theme.Border=Color.FromArgb(v[9]);return true;
+    }
+}
 internal sealed class DockManager : IDisposable {
     internal const int Height=54;
     internal readonly DockItem[] Items={new DockItem(DockKind.Start),new DockItem(DockKind.Apps),new DockItem(DockKind.Sound),new DockItem(DockKind.Network),new DockItem(DockKind.Power),new DockItem(DockKind.Clock)};
     readonly Island host;
     readonly float scale;
+    readonly DockProfile profile;
     readonly OpenApps apps=new OpenApps();
     readonly Font text=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel);
     readonly Font tiny=new Font("Segoe UI",10,FontStyle.Regular,GraphicsUnit.Pixel);
@@ -168,9 +189,9 @@ internal sealed class DockManager : IDisposable {
     internal bool Dragging {get{return activeDrag!=null;}}
     internal bool Enabled{get{return enabled;}}
     internal float Scale{get{return scale;}}
-    internal AppearanceSettings Theme{get{return host.DockTheme;}}
+    internal AppearanceSettings Theme{get{return profile.Theme;}}
     private static string PathName{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","modules.txt");}}
-    internal DockManager(Island host,float scale){this.host=host;this.scale=scale;Load();}
+    internal DockManager(Island host,float scale){this.host=host;this.scale=scale;profile=new DockProfile(host.DockTheme);Load();}
     int Px(int n){return (int)Math.Round(n*scale);}
     internal int WidthOf(int side){int width=0;if(enabled)foreach(var m in Items)if(m.Side==side)width+=m.Width;return width;}
     internal int LeftWidth{get{return WidthOf(-1);}}
@@ -196,38 +217,93 @@ internal sealed class DockManager : IDisposable {
         }
     }
     internal void ShowSettings(){
-        using(var dialog=new PillWindow("Floating modules",new Size(520,452))){
-            dialog.Header("Floating modules",520);
-            dialog.LabelAt("Drag any module to move it. Drop near the top island to merge.",20,64,480,45,true);
-            PillButton toggle=null;
-            toggle=dialog.Pill(enabled?"Modules: ON":"Modules: OFF",20,122,480,42,delegate{Toggle();toggle.Text=enabled?"Modules: ON":"Modules: OFF";toggle.Selected=enabled;},enabled);
-            dialog.Pill("Reset module positions",20,174,480,42,Reset);
-            for(int i=0;i<Items.Length;i++){var item=Items[i];dialog.Pill(item.Kind.ToString()+" · style",20+(i%3)*162,229+(i/3)*44,156,38,delegate{EditStyle(item);});}
-            dialog.Pill("Dock at top",20,326,234,41,delegate{MoveAll(true);});
-            dialog.Pill("Dock at bottom",266,326,234,41,delegate{MoveAll(false);});
-            dialog.LabelAt("Pills settle only at the top or bottom. The native Windows taskbar remains available.",20,380,480,52,true);
-            dialog.ShowDialog();
+        using(var dialog=new PillWindow("Custom dock",new Size(520,590))){
+            dialog.Header("Dock · layout & icons",520);
+            dialog.LabelAt("Your own bar: drag pills to move or merge them. Layout is independent of the Windows taskbar.",20,64,480,48,true);
+            PillButton toggle=null,top=null,bottom=null,indicator=null,iconValue=null;
+            var alignment=new PillButton[3];
+            Action refresh=delegate{
+                toggle.Text=enabled?"Dock: ON":"Dock: OFF";toggle.Selected=enabled;
+                top.Selected=profile.Top;bottom.Selected=!profile.Top;indicator.Text="Indicators: "+(profile.ShowIndicators?"ON":"OFF");indicator.Selected=profile.ShowIndicators;
+                iconValue.Text=profile.IconPercent+"%";for(int n=0;n<3;n++)alignment[n].Selected=profile.Alignment==n;
+            };
+            toggle=dialog.Pill("",20,120,234,41,delegate{Toggle();refresh();});
+            dialog.Pill("Reset positions",266,120,234,41,delegate{Reset();refresh();});
+            dialog.LabelAt("Arrange dock at edge",20,170,480,25,true);
+            top=dialog.Pill("Top",20,197,234,38,delegate{MoveAll(true);refresh();});
+            bottom=dialog.Pill("Bottom",266,197,234,38,delegate{MoveAll(false);refresh();});
+            dialog.LabelAt("Horizontal alignment",20,246,480,25,true);
+            string[] labels={"Left","Center","Right"};
+            for(int n=0;n<3;n++){int value=n;alignment[n]=dialog.Pill(labels[n],20+n*162,274,156,38,delegate{profile.Alignment=value;MoveAll(profile.Top);refresh();});}
+            dialog.LabelAt("App icon size",20,324,111,35);
+            dialog.Pill("−",135,324,45,34,delegate{profile.IconPercent=Math.Max(75,profile.IconPercent-5);Save();ForegroundChanged();host.Invalidate();refresh();});
+            iconValue=dialog.Pill("",186,324,78,34,delegate{},true);iconValue.Enabled=false;iconValue.TabStop=false;
+            dialog.Pill("+",270,324,45,34,delegate{profile.IconPercent=Math.Min(125,profile.IconPercent+5);Save();ForegroundChanged();host.Invalidate();refresh();});
+            indicator=dialog.Pill("",325,324,175,34,delegate{profile.ShowIndicators=!profile.ShowIndicators;Save();ForegroundChanged();host.Invalidate();refresh();});
+            dialog.LabelAt("Individual pill styles",20,371,480,24,true);
+            for(int n=0;n<Items.Length;n++){var item=Items[n];dialog.Pill(item.Kind.ToString()+" · style",20+(n%3)*162,400+(n/3)*44,156,38,delegate{EditStyle(item);});}
+            dialog.Pill("Dock color & glass",20,493,480,39,ShowDockAppearance);
+            dialog.LabelAt("Attached pills share the island surface; detached pills use this dock profile.",20,539,480,38,true);
+            refresh();dialog.ShowDialog();
+        }
+    }
+    internal void ShowDockAppearance(){
+        using(var dialog=new PillWindow("Dock appearance",new Size(510,410))){
+            dialog.Header("Dock · color & glass",510);
+            dialog.LabelAt("Independent floating appearance, saved in the upyay profile.",20,64,470,40,true);
+            var theme=profile.Theme.Copy();PillButton glassButton=null,radiusLabel=null,opacityLabel=null;
+            Action refresh=delegate{
+                glassButton.Text=!theme.Glass?"Glass: OFF":theme.NativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=theme.Glass;
+                radiusLabel.Text=theme.Glass&&!theme.NativeAcrylic?"Capsule":theme.Radius+" px";
+                opacityLabel.Text=theme.Opacity+"%";
+            };
+            glassButton=dialog.Pill("",20,112,470,39,delegate{if(!theme.Glass){theme.Glass=true;theme.NativeAcrylic=false;}else if(!theme.NativeAcrylic)theme.NativeAcrylic=true;else{theme.Glass=false;theme.NativeAcrylic=false;}refresh();});
+            dialog.LabelAt("Corner radius",20,163,150,35);
+            dialog.Pill("−",175,163,54,35,delegate{theme.Radius=Math.Max(4,theme.Radius-1);refresh();});
+            radiusLabel=dialog.Pill("",235,163,99,35,delegate{},true);radiusLabel.Enabled=false;
+            dialog.Pill("+",340,163,54,35,delegate{theme.Radius=Math.Min(27,theme.Radius+1);refresh();});
+            dialog.LabelAt("Opacity / tint",20,205,150,35);
+            dialog.Pill("−",175,205,54,35,delegate{theme.Opacity=Math.Max(55,theme.Opacity-5);refresh();});
+            opacityLabel=dialog.Pill("",235,205,99,35,delegate{},true);opacityLabel.Enabled=false;
+            dialog.Pill("+",340,205,54,35,delegate{theme.Opacity=Math.Min(100,theme.Opacity+5);refresh();});
+            dialog.LabelAt("Background",20,249,150,35);dialog.LabelAt("Edge highlight",20,290,150,35);
+            var bg=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(theme.Background)};
+            var line=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(theme.Border)};
+            bg.SetBounds(175,256,110,24);line.SetBounds(175,297,110,24);dialog.Controls.Add(bg);dialog.Controls.Add(line);
+            Color[] back={Color.FromArgb(9,9,10),Color.FromArgb(35,35,38),Color.FromArgb(35,22,54)};
+            Color[] edges={Color.FromArgb(63,63,63),Color.FromArgb(220,220,224),Color.FromArgb(156,119,255)};
+            for(int n=0;n<3;n++){Color c=back[n],e=edges[n];var q=dialog.Pill("",298+n*54,249,46,35,delegate{bg.Text=Hex(c);});q.FillColor=c;var p=dialog.Pill("",298+n*54,290,46,35,delegate{line.Text=Hex(e);});p.FillColor=e;}
+            var state=dialog.LabelAt("",20,329,470,28,true);
+            dialog.Pill("Copy island theme",20,361,210,39,delegate{theme=host.DockTheme.Copy();bg.Text=Hex(theme.Background);line.Text=Hex(theme.Border);refresh();});
+            dialog.Pill("Save & apply",240,361,250,39,delegate{
+                Color nextBg,nextBorder;if(!ParseHex(bg.Text,out nextBg)||!ParseHex(line.Text,out nextBorder)||nextBg.GetBrightness()>0.45f){state.Text="Use a dark #RRGGBB background and valid edge color.";return;}
+                theme.Background=nextBg;theme.Border=nextBorder;var previous=profile.Theme;profile.Theme=theme;
+                if(!Save()){profile.Theme=previous;state.Text="Could not save dock settings.";return;}
+                UpdateTheme();host.Invalidate();dialog.Close();
+            },true);
+            refresh();dialog.ShowDialog();
         }
     }
     private void Load(){
         try{foreach(string line in File.ReadAllLines(PathName)){
             var fields=line.Split(',');
             if(fields.Length==2&&fields[0]=="enabled"){enabled=fields[1]=="1";continue;}
+            if(fields[0]=="dock"){profile.Read(fields);continue;}
             int kind,side,x,y;
             if(fields.Length<4||!int.TryParse(fields[0],out kind)||!int.TryParse(fields[1],out side)||!int.TryParse(fields[2],out x)||!int.TryParse(fields[3],out y)||kind<0||kind>=Items.Length)continue;
             var m=Items[kind];m.Side=Math.Max(-1,Math.Min(1,side));m.X=x;m.Y=y;
             if(fields.Length==10){int n;m.OwnStyle=fields[4]=="1";if(int.TryParse(fields[5],out n))m.SizePercent=Math.Max(80,Math.Min(125,n));if(int.TryParse(fields[6],out n))m.Radius=Math.Max(4,Math.Min(27,n));if(int.TryParse(fields[7],out n))m.Opacity=Math.Max(55,Math.Min(100,n));if(int.TryParse(fields[8],out n))m.Background=Color.FromArgb(n);if(int.TryParse(fields[9],out n))m.Border=Color.FromArgb(n);}
         }}catch(IOException){}catch(UnauthorizedAccessException){}
     }
-    private void Save(){
-        try{Directory.CreateDirectory(Path.GetDirectoryName(PathName));var lines=new List<string>{"enabled,"+(enabled?"1":"0")};
-            foreach(var m in Items)lines.Add(((int)m.Kind)+","+m.Side+","+m.X+","+m.Y+","+(m.OwnStyle?"1":"0")+","+m.SizePercent+","+m.Radius+","+m.Opacity+","+m.Background.ToArgb()+","+m.Border.ToArgb());File.WriteAllLines(PathName,lines.ToArray());
-        }catch(IOException){}catch(UnauthorizedAccessException){}
+    private bool Save(){
+        try{Directory.CreateDirectory(Path.GetDirectoryName(PathName));var lines=new List<string>{"enabled,"+(enabled?"1":"0"),profile.Serialize()};
+            foreach(var m in Items)lines.Add(((int)m.Kind)+","+m.Side+","+m.X+","+m.Y+","+(m.OwnStyle?"1":"0")+","+m.SizePercent+","+m.Radius+","+m.Opacity+","+m.Background.ToArgb()+","+m.Border.ToArgb());File.WriteAllLines(PathName,lines.ToArray());return true;
+        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
     private Rectangle Initial(DockItem m){
-        var work=Screen.PrimaryScreen.WorkingArea;int total=0,before=0;foreach(var item in Items){if((int)item.Kind<(int)m.Kind)before+=Px(item.Width+8);total+=Px(item.Width+8);}
-        int x=work.Left+(work.Width-total)/2+before;
-        return new Rectangle(x,work.Bottom-Px(Height+8),Px(m.Width),Px(Height));
+        var work=Screen.PrimaryScreen.Bounds;int total=0,before=0;foreach(var item in Items){if((int)item.Kind<(int)m.Kind)before+=Px(item.Width)+EdgeGap;total+=Px(item.Width)+EdgeGap;}
+        int x=DockEdgeLayout.RowStart(work,total-EdgeGap,EdgeGap,profile.Alignment)+before;
+        return new Rectangle(x,profile.Top?work.Top+EdgeGap:work.Bottom-Px(Height)-EdgeGap,Px(m.Width),Px(Height));
     }
     private int EdgeGap{get{return Math.Max(3,Px(8));}}
     private Rectangle Preferred(DockItem item){
@@ -244,13 +320,13 @@ internal sealed class DockManager : IDisposable {
     }
     private Rectangle Place(DockItem item,Rectangle desired,Screen screen,bool top,List<Rectangle> obstacles){
         Rectangle r;int w=Px(item.Width),h=Px(Height),gap=EdgeGap;
-        if(DockEdgeLayout.TryPlace(screen.WorkingArea,w,h,desired.X,top,gap,obstacles,out r))return r;
-        if(DockEdgeLayout.TryPlace(screen.WorkingArea,w,h,desired.X,!top,gap,obstacles,out r))return r;
-        foreach(var other in Screen.AllScreens){if(other.DeviceName==screen.DeviceName)continue;int x=other.WorkingArea.Left+(other.WorkingArea.Width-w)/2;
-            if(DockEdgeLayout.TryPlace(other.WorkingArea,w,h,x,top,gap,obstacles,out r)||DockEdgeLayout.TryPlace(other.WorkingArea,w,h,x,!top,gap,obstacles,out r))return r;
+        if(DockEdgeLayout.TryPlace(screen.Bounds,w,h,desired.X,top,gap,obstacles,out r))return r;
+        if(DockEdgeLayout.TryPlace(screen.Bounds,w,h,desired.X,!top,gap,obstacles,out r))return r;
+        foreach(var other in Screen.AllScreens){if(other.DeviceName==screen.DeviceName)continue;int x=other.Bounds.Left+(other.Bounds.Width-w)/2;
+            if(DockEdgeLayout.TryPlace(other.Bounds,w,h,x,top,gap,obstacles,out r)||DockEdgeLayout.TryPlace(other.Bounds,w,h,x,!top,gap,obstacles,out r))return r;
         }
         // Unusually tiny work areas cannot fit all modules. Still respect the edge.
-        var area=screen.WorkingArea;int fallbackX=Math.Max(area.Left,Math.Min(desired.X,area.Right-w));
+        var area=screen.Bounds;int fallbackX=Math.Max(area.Left,Math.Min(desired.X,area.Right-w));
         return new Rectangle(fallbackX,top?area.Top:area.Bottom-h,w,h);
     }
     private DockFloat EnsureWindow(DockItem m){
@@ -259,7 +335,7 @@ internal sealed class DockManager : IDisposable {
     }
     private void Remember(DockItem item,Rectangle bounds){item.X=bounds.X;item.Y=bounds.Y;}
     private string LayoutStamp(){
-        var b=new StringBuilder();foreach(var display in Screen.AllScreens){b.Append(display.DeviceName).Append(display.Bounds).Append(display.WorkingArea);}
+        var b=new StringBuilder();foreach(var display in Screen.AllScreens){b.Append(display.DeviceName).Append(display.Bounds);}
         b.Append(host.DockTargetBounds);return b.ToString();
     }
     private void ShowFloating(bool animate=false){
@@ -267,7 +343,7 @@ internal sealed class DockManager : IDisposable {
         foreach(var m in Items){
             if(m.Side!=0){if(m.Window!=null)m.Window.Hide();continue;}
             var w=EnsureWindow(m);Rectangle desired=Preferred(m);var screen=Screen.FromRectangle(desired);
-            bool top=DockEdgeLayout.PreferTop(screen.WorkingArea,desired.Top+desired.Height/2);
+            bool top=DockEdgeLayout.PreferTop(screen.Bounds,desired.Top+desired.Height/2);
             Rectangle r=Place(m,desired,screen,top,obstacles);
             Remember(m,r);obstacles.Add(r);w.ApplyTheme();
             if(animate&&w.Visible&&!fullscreen&&w.Bounds!=r)w.Snap(r,null);
@@ -284,14 +360,8 @@ internal sealed class DockManager : IDisposable {
         if(starts.Count>0)host.RelayoutDock();
     }
     private void MoveAll(bool top){
-        activeDrag=null;if(!top)ReleaseAttachedForMotion();
-        foreach(var m in Items){
-            if(m.Window!=null)m.Window.AbortSnap();
-            if(!top)m.Side=0;
-            if(m.Side!=0)continue;
-            var desired=Preferred(m);var screen=Screen.FromRectangle(desired);var work=screen.WorkingArea;
-            m.X=desired.X;m.Y=top?work.Top+EdgeGap:work.Bottom-Px(Height)-EdgeGap;
-        }
+        activeDrag=null;profile.Top=top;ReleaseAttachedForMotion();
+        foreach(var m in Items){if(m.Window!=null)m.Window.AbortSnap();m.Side=0;var r=Initial(m);Remember(m,r);}
         if(enabled){ShowFloating(true);host.RelayoutDock();}Save();
     }
     internal void UpdateTheme(){if(!enabled)return;if(!Dragging)ShowFloating(true);else foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
@@ -358,7 +428,7 @@ internal sealed class DockManager : IDisposable {
                 ShowFloating(true);Save();SyncVisibility();
             });
         }else{
-            var screen=Screen.FromPoint(cursor);bool top=DockEdgeLayout.PreferTop(screen.WorkingArea,cursor.Y);
+            var screen=Screen.FromPoint(cursor);bool top=DockEdgeLayout.PreferTop(screen.Bounds,cursor.Y);
             Rectangle destination=Place(m,w.Bounds,screen,top,Obstacles(m));
             w.Snap(destination,delegate{Remember(m,destination);activeDrag=null;layoutStamp=LayoutStamp();Save();host.RelayoutDock();SyncVisibility();});
         }
@@ -366,7 +436,7 @@ internal sealed class DockManager : IDisposable {
     internal void CancelDrag(DockItem m){
         if(m.Window!=null){
             var bounds=m.Window.Bounds;var screen=Screen.FromRectangle(bounds);
-            var position=Place(m,bounds,screen,DockEdgeLayout.PreferTop(screen.WorkingArea,bounds.Top+bounds.Height/2),Obstacles(m));
+            var position=Place(m,bounds,screen,DockEdgeLayout.PreferTop(screen.Bounds,bounds.Top+bounds.Height/2),Obstacles(m));
             m.Window.Bounds=position;Remember(m,position);
         }
         if(activeDrag==m)activeDrag=null;layoutStamp=LayoutStamp();Save();host.RelayoutDock();SyncVisibility();
@@ -382,8 +452,8 @@ internal sealed class DockManager : IDisposable {
     private void EditStyle(DockItem item){
         using(var dialog=new PillWindow(item.Kind+" · style",new Size(510,450))){
             dialog.Header(item.Kind+" · style",510);
-            dialog.LabelAt("Floating appearance. Glass follows Control center; attached pills inherit the island theme.",20,65,470,40,true);
-            int size=item.SizePercent, radius=item.OwnStyle?item.Radius:27, opacity=item.OwnStyle?item.Opacity:Theme.Opacity;
+            dialog.LabelAt("Floating appearance. Glass follows dock profile; attached pills inherit the island surface.",20,65,470,40,true);
+            int size=item.SizePercent, radius=item.OwnStyle?item.Radius:Theme.Radius, opacity=item.OwnStyle?item.Opacity:Theme.Opacity;
             Color bg=item.OwnStyle?item.Background:Theme.Background,line=item.OwnStyle?item.Border:Theme.Border;
             var sizeLabel=dialog.LabelAt(size+"%",240,117,90,35);
             var radiusLabel=dialog.LabelAt(radius+" px",240,164,90,35);
@@ -403,7 +473,7 @@ internal sealed class DockManager : IDisposable {
             Color[] borders={Color.FromArgb(63,63,63),Color.FromArgb(200,200,200),Color.FromArgb(157,112,248)};
             for(int n=0;n<3;n++){Color c=back[n],b=borders[n];var a=dialog.Pill("",298+n*54,260,46,35,delegate{bgHex.Text=Hex(c);});a.FillColor=c;a.AccessibleName=Hex(c);var p=dialog.Pill("",298+n*54,307,46,35,delegate{lineHex.Text=Hex(b);});p.FillColor=b;p.AccessibleName=Hex(b);}
             var message=dialog.LabelAt("",20,351,470,27,true);
-            dialog.Pill("Use island theme",20,393,210,39,delegate{item.OwnStyle=false;item.SizePercent=100;ApplyStyle(item);dialog.Close();});
+            dialog.Pill("Use dock theme",20,393,210,39,delegate{item.OwnStyle=false;item.SizePercent=100;ApplyStyle(item);dialog.Close();});
             dialog.Pill("Apply",244,393,246,39,delegate{
                 Color nextBg,nextBorder;
                 if(!ParseHex(bgHex.Text,out nextBg)||!ParseHex(lineHex.Text,out nextBorder)||nextBg.GetBrightness()>0.45f){message.Text="Use valid #RRGGBB and a dark background.";return;}
@@ -439,10 +509,10 @@ internal sealed class DockManager : IDisposable {
                 bool hovered=hoveredAppItem==item&&hoveredApp==i;
                 if(active||hovered)Bubble(g,new RectangleF(center-slotWidth/2+2,5,slotWidth-4,44),Color.FromArgb(active?55:33,255,255,255));
                 if(overflow){SystemGlyph.Draw(g,SystemGlyph.More,center,27,19,10,white);continue;}
-                var app=apps.Apps[i];float size=Math.Min(30,slotWidth-8);
-                g.DrawImage(app.Icon,new RectangleF(center-size/2,8+(30-size)/2,size,size),new RectangleF(0,0,app.Icon.Width,app.Icon.Height),GraphicsUnit.Pixel);
+                var app=apps.Apps[i];float size=Math.Min(30*profile.IconPercent/100f,Math.Min(36,slotWidth-6));
+                g.DrawImage(app.Icon,new RectangleF(center-size/2,23-size/2,size,size),new RectangleF(0,0,app.Icon.Width,app.Icon.Height),GraphicsUnit.Pixel);
                 float indicator=active?17:app.Windows.Count>1?10:4;
-                Bubble(g,new RectangleF(center-indicator/2,43,indicator,active?3:2.5f),active?white:Color.FromArgb(195,195,200));
+                if(profile.ShowIndicators)Bubble(g,new RectangleF(center-indicator/2,43,indicator,active?3:2.5f),active?white:Color.FromArgb(195,195,200));
             }break;
         case DockKind.Sound:
             for(int i=0;i<3;i++){float x=(23.5f+38*i)*ratio,w=35*ratio;Bubble(g,new RectangleF(x-w/2,10,w,34),chip);SystemGlyph.Media(g,i,x,27,21,white);}break;
@@ -528,7 +598,7 @@ internal sealed class DockFloat:Form {
         if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
         base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyTheme();}
     protected override void OnResize(EventArgs e){base.OnResize(e);UpdateShape();}
-    private float PanelRadius{get{return manager.Theme.Glass&&!manager.Theme.NativeAcrylic?DockManager.Height/2f:item.OwnStyle?item.Radius:27;}}
+    private float PanelRadius{get{return manager.Theme.Glass&&!manager.Theme.NativeAcrylic?DockManager.Height/2f:item.OwnStyle?item.Radius:manager.Theme.Radius;}}
     private void UpdateShape(){
         if(Width<3||Height<3||manager==null||item==null)return;
         var old=Region;
