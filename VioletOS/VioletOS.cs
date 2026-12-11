@@ -101,6 +101,14 @@ namespace VioletOS {
             if(TranslationService.NormalizeStyledText("𝐇𝐞𝐥𝐥𝐨 𝑤𝑜𝑟𝑙𝑑")!="Hello world")return 44;
             if(!TyperDestination.SameId(new[]{1,2,3},new[]{1,2,3})||TyperDestination.SameId(new[]{1,2,3},new[]{1,2,4})||TyperDestination.SameId(null,new[]{1}))return 45;
             if(!LiveTyperWindow.Current(3,3,"translated")||LiveTyperWindow.Current(4,3,"old")||LiveTyperWindow.Current(3,3," "))return 46;
+            if(ForegroundSelection.Limit!=8000)return 47;
+            if(ForegroundSelection.GestureMatches(new Rectangle(200,100,150,125),new Point(220,113),new Point(355,115),false))return 48;
+            var contaminated=new SelectedText{Text="reaction controls and unrelated text",Bounds=span,Fit=110,TooLong=true};
+            if(ForegroundSelection.Better(contaminated,full)!=full)return 49;
+            var word=LocalSpelling.At("Привет мир!",8);
+            if(word.Read("Привет мир!")!="мир"||word.Replace("Привет мир!","world")!="Привет world!")return 50;
+            var culture=new System.Globalization.CultureInfo("pl-PL");
+            if(LocalSpelling.ResolveTag("system","",culture)!="pl-PL"||LocalSpelling.ResolveTag("ru","",culture)!="ru-RU")return 51;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
