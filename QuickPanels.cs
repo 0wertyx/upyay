@@ -168,7 +168,7 @@ internal class QuickPanel:PillWindow {
     protected override void OnShown(EventArgs e){opened=true;base.OnShown(e);}
     protected override void OnResize(EventArgs e){base.OnResize(e);Reposition();}
     protected override void OnPaint(PaintEventArgs e){
-        if(Width<3||Height<3)return;var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        if(Width<3||Height<3)return;var g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         Color rim=skin==null?PillButton.Edge:skin.Border;
         var rect=new RectangleF(.8f,.8f,Width-1.6f,Height-1.6f);
         using(var path=Island.Round(rect,Math.Min(WindowRadius,Height/2f)))
@@ -202,17 +202,24 @@ internal sealed class SoundPanel:QuickPanel {
     readonly Label state,master;readonly PillSlider volume;
     readonly Label[] names=new Label[5],percents=new Label[5];readonly PillSlider[] sliders=new PillSlider[5];
     int page;bool expanded;readonly object mixerMotion=new object();
+    readonly PillButton mixerButton;readonly PillButton[] footer=new PillButton[3];
     internal SoundPanel(Point anchor,Action changed):base("Volume",new Size(360,157),anchor){
         int n=AudioControls.GetMaster();master=LabelAt(n<0?"—":n+"%",284,61,55,33);volume=Slider(20,61,260,33,0,100,Math.Max(0,n),v=>{if(AudioControls.SetMaster(v)){master.Text=v+"%";changed();}});volume.Enabled=n>=0;
-        var expand=Pill("⌄  Application mixer",20,103,320,36,delegate{expanded=!expanded;int from=ClientSize.Height,to=expanded?451:157;RefreshRows();UiMotion.Begin(this,mixerMotion,230,t=>{int height=(int)Math.Round(UiMotion.Mix(from,to,UiMotion.Out(t)));if(ClientSize.Height!=height)ClientSize=new Size(360,height);});});
+        mixerButton=Pill("⌄  Application mixer",20,103,320,36,ToggleMixer);
         state=LabelAt("",20,147,320,24,true);for(int i=0;i<names.Length;i++){int index=i;names[i]=LabelAt("",20,176+i*45,125,34);percents[i]=LabelAt("",293,176+i*45,47,34);
             sliders[i]=Slider(147,176+i*45,143,34,0,100,0,v=>{int pos=page*5+index;if(pos<sessions.Count&&sessions[pos].Set(v))percents[index].Text=v+"%";});
         }
-        Pill("‹",20,406,65,35,delegate{page=Math.Max(0,page-1);RefreshRows();});Pill("Refresh",94,406,172,35,Reload);Pill("›",275,406,65,35,delegate{if((page+1)*5<sessions.Count)page++;RefreshRows();});
-        expand.Click+=delegate{if(expanded)Reload();};RefreshRows();
+        footer[0]=Pill("‹",20,406,65,35,delegate{page=Math.Max(0,page-1);RefreshRows();});footer[1]=Pill("Refresh",94,406,172,35,Reload);footer[2]=Pill("›",275,406,65,35,delegate{if((page+1)*5<sessions.Count)page++;RefreshRows();});
+        RefreshRows();
+    }
+    void ToggleMixer(){
+        expanded=!expanded;mixerButton.Text=expanded?"⌃  Application mixer":"⌄  Application mixer";mixerButton.Selected=expanded;
+        if(expanded)Reload();else RefreshRows();
+        int from=ClientSize.Height,to=expanded?451:157;
+        UiMotion.Begin(this,mixerMotion,280,t=>{int height=(int)Math.Round(UiMotion.Mix(from,to,UiMotion.Out(t)));PresentResize(new Size(360,height));},delegate{PresentResize(new Size(360,to));});
     }
     void Reload(){foreach(var s in sessions)s.Dispose();sessions.Clear();sessions.AddRange(AudioControls.Sessions());page=0;RefreshRows();}
-    void RefreshRows(){state.Visible=expanded;state.Text=sessions.Count==0?"No audio sessions on default output":sessions.Count+" sessions · page "+(page+1);for(int i=0;i<names.Length;i++){int pos=page*5+i;bool show=expanded&&pos<sessions.Count;names[i].Visible=percents[i].Visible=sliders[i].Visible=show;if(show){names[i].Text=sessions[pos].Name;percents[i].Text=sessions[pos].Percent+"%";sliders[i].Value=sessions[pos].Percent;}}}
+    void RefreshRows(){state.Visible=expanded;foreach(var button in footer)if(button!=null)button.Visible=expanded;state.Text=sessions.Count==0?"No audio sessions on default output":sessions.Count+" sessions · page "+(page+1);for(int i=0;i<names.Length;i++){int pos=page*5+i;bool show=expanded&&pos<sessions.Count;names[i].Visible=percents[i].Visible=sliders[i].Visible=show;if(show){names[i].Text=sessions[pos].Name;percents[i].Text=sessions[pos].Percent+"%";sliders[i].Value=sessions[pos].Percent;}}}
     protected override void Dispose(bool disposing){if(disposing){UiMotion.Cancel(mixerMotion);foreach(var s in sessions)s.Dispose();}base.Dispose(disposing);}
 }
 internal sealed class CalendarPanel:QuickPanel {
