@@ -67,10 +67,11 @@ internal sealed class AppearanceDialog : PillWindow {
     readonly TextBox backgroundHex,borderHex;
     int position,radius,opacity;
     bool hide;
-    internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply):base("upyay · Control center",new Size(570,620)) {
+    internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply,Action showModules):base("upyay · Control center",new Size(570,620)) {
         this.apply=apply;
         Header("Control center",570);
-        hz=LabelAt("",20,61,530,24,true);
+        hz=LabelAt("",20,61,355,24,true);
+        Pill("Floating modules",385,56,165,36,showModules);
         LabelAt("UPYAY TOP PANEL",20,94,530,25,true);
         LabelAt("Position",20,126,120,35);
         string[] labels={"Left","Center","Right"};

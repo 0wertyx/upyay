@@ -23,6 +23,13 @@ namespace VioletOS {
                 double period=DisplayCadence.PeriodMilliseconds(rate);
                 if(Math.Abs(period*rate-1000)>0.001) return 4;
             }
+            using(var left=Island.FusionShape(408,205,60,23))
+            using(var right=Island.FusionShape(408,205,0,23))
+            using(var both=Island.FusionShape(468,205,60,23)){
+                if(!left.IsVisible(30,27)||left.IsVisible(30,110)||!left.IsVisible(234,160))return 5;
+                if(!right.IsVisible(378,27)||right.IsVisible(378,110)||!right.IsVisible(174,160))return 6;
+                if(!both.IsVisible(30,27)||!both.IsVisible(438,27)||both.IsVisible(30,110)||both.IsVisible(438,110)||!both.IsVisible(234,160))return 7;
+            }
             return 0;
         }
         [STAThread] static int Main(string[] args) {
