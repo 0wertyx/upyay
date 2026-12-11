@@ -93,7 +93,7 @@ internal sealed class PillSlider : Control {
     internal event Action<int> Changed;
     internal PillSlider(int min,int max,int value){this.min=min;this.max=max;this.value=Math.Max(min,Math.Min(max,value));SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable,true);TabStop=true;Cursor=Cursors.Hand;AccessibleRole=AccessibleRole.Slider;}
     internal int Value{get{return value;}set{int n=Math.Max(min,Math.Min(max,value));if(n==this.value)return;this.value=n;Invalidate();}}
-    internal static int Map(int x,int width,int min,int max){return Math.Max(min,Math.Min(max,min+(int)Math.Round((max-min)*Math.Max(0,Math.Min(1,(x-8)/(double)Math.Max(1,width-16)))));}
+    internal static int Map(int x,int width,int min,int max){double ratio=Math.Max(0.0,Math.Min(1.0,(x-8)/(double)Math.Max(1,width-16)));return min+(int)Math.Round((max-min)*ratio);}
     void SetUser(int n){int old=Value;Value=n;if(old!=Value&&Changed!=null)Changed(Value);}
     protected override bool IsInputKey(Keys key){return key==Keys.Left||key==Keys.Right||key==Keys.Home||key==Keys.End||base.IsInputKey(key);}
     protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(e.KeyCode==Keys.Left)SetUser(Value-1);else if(e.KeyCode==Keys.Right)SetUser(Value+1);else if(e.KeyCode==Keys.Home)SetUser(min);else if(e.KeyCode==Keys.End)SetUser(max);else return;e.Handled=true;}
