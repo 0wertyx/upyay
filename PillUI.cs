@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 // The glyphs are the installed Windows vector icon outlines, not bitmap assets.
 internal static class SystemGlyph {
-    internal const int Apps=0xe71d,Moon=0xe708,VolumeDown=0xe993,Mute=0xe74f,VolumeUp=0xe995,
+    internal const int Apps=0xe71d,Characters=0xe8c1,Moon=0xe708,VolumeDown=0xe993,Mute=0xe74f,VolumeUp=0xe995,
         Wifi=0xe701,Offline=0xe871,Ethernet=0xe839,Previous=0xe892,Next=0xe893,
         Play=0xe768,Pause=0xe769,More=0xe712,ChevronDown=0xe70d,ChevronUp=0xe70e;
     static readonly Dictionary<int,GraphicsPath> paths=new Dictionary<int,GraphicsPath>();
