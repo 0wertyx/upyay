@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 // A separate pair of ordinary, non-activating windows; Explorer is not modified.
 internal static class SplitDockLayout {
-    internal const int Slot=42, Padding=8, StatusWidth=254, Height=54;
+    internal const int Slot=50, Padding=10, StatusWidth=254, Height=54;
     internal static int Capacity(int width){return Math.Max(0,(width-Padding*2)/Slot-1);}
     internal static bool Place(Rectangle work,float scale,int count,out Rectangle apps,out Rectangle status){
         apps=status=Rectangle.Empty;

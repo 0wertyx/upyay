@@ -137,6 +137,8 @@ namespace VioletOS {
             if(!SplitDockLayout.Place(splitWork,1f,24,out splitApps,out splitTray)||splitApps.IntersectsWith(splitTray)||!splitWork.Contains(splitApps)||!splitWork.Contains(splitTray)||splitApps.Bottom!=1070)return 62;
             if(!SplitDockLayout.Place(new Rectangle(0,0,1280,720),1.25f,40,out splitApps,out splitTray)||splitApps.IntersectsWith(splitTray)||splitTray.Right>1280)return 63;
             if(SplitDockLayout.Place(new Rectangle(0,0,300,200),1f,10,out splitApps,out splitTray))return 64;
+            if(!SplitDockLayout.Place(new Rectangle(0,0,1920,1080),1f,4,out splitApps,out splitTray)||splitApps.Width!=270||splitApps.Left!=(1920-270)/2)return 65;
+            if(!SplitDockLayout.Place(new Rectangle(0,0,1920,1080),1.25f,4,out splitApps,out splitTray)||splitApps.Width!=338)return 66;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
