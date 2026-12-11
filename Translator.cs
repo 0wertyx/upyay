@@ -116,10 +116,10 @@ internal static class TranslationService {
     }
 }
 internal sealed class SelectedText {
-    internal string Text;internal Rectangle Bounds;internal bool TooLong;
+    internal string Text;internal Rectangle Bounds;internal bool TooLong;internal int Fit;
 }
 internal static class ForegroundSelection {
-    internal const int Limit=3000;
+    internal const int Limit=8000;
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flag);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
@@ -131,14 +131,27 @@ internal static class ForegroundSelection {
     // Only ranges explicitly selected in the foreground app are eligible.
     internal static bool GestureMatches(Rectangle rect,Point start,Point end,bool fallback){
         if(rect.IsEmpty)return false;
-        var near=rect;near.Inflate(fallback?30:90,fallback?26:65);
-        if(fallback)return near.Contains(start)&&near.Contains(end)&&rect.Height<=260&&rect.Width<=1800;
-        var gesture=Rectangle.FromLTRB(Math.Min(start.X,end.X),Math.Min(start.Y,end.Y),Math.Max(start.X,end.X)+1,Math.Max(start.Y,end.Y)+1);
-        return (near.Contains(start)||near.Contains(end))&&near.IntersectsWith(gesture);
+        int low=Math.Min(start.Y,end.Y),high=Math.Max(start.Y,end.Y);
+        if(rect.Top<low-32||rect.Bottom>high+32)return false;
+        var near=rect;near.Inflate(fallback?22:35,fallback?18:24);
+        if(!near.Contains(start)||!near.Contains(end))return false;
+        if(fallback&&(rect.Height>200||rect.Width>1200))return false;
+        if(Math.Abs(start.Y-end.Y)<22){
+            int span=Math.Abs(start.X-end.X);
+            if(rect.Width>Math.Max(180,span+95))return false;
+        }
+        return true;
+    }
+    internal static int FitScore(Rectangle rect,Point start,Point end){
+        int dy=Math.Abs(start.Y-end.Y),dx=Math.Abs(start.X-end.X);
+        int vertical=Math.Max(0,rect.Height-dy-24);
+        int horizontal=dy<22?Math.Max(0,rect.Width-dx-26):0;
+        return vertical*4+horizontal;
     }
     internal static SelectedText Better(SelectedText a,SelectedText b){
         if(a==null)return b;if(b==null)return a;
-        if(a.TooLong!=b.TooLong)return a.TooLong?a:b;
+        if(Math.Abs(a.Fit-b.Fit)>35)return a.Fit<b.Fit?a:b;
+        if(a.TooLong!=b.TooLong)return a.TooLong?b:a;
         if(a.Text.Length!=b.Text.Length)return a.Text.Length>b.Text.Length?a:b;
         return a;
     }
@@ -150,6 +163,15 @@ internal static class ForegroundSelection {
         for(int n=0;element!=null&&n<32;n++){if(element.Current.IsPassword)return true;element=TreeWalker.RawViewWalker.GetParent(element);}
         return false;
     }
+    static bool ContainsInteractiveControl(System.Windows.Automation.Text.TextPatternRange range){
+        try{
+            foreach(var child in range.GetChildren()){
+                var kind=child.Current.ControlType;
+                if(kind==ControlType.Button||kind==ControlType.MenuItem||kind==ControlType.ToolBar||kind==ControlType.CheckBox||kind==ControlType.RadioButton||kind==ControlType.ComboBox)return true;
+            }
+        }catch(ElementNotAvailableException){return true;}catch(InvalidOperationException){return true;}catch(COMException){return true;}
+        return false;
+    }
     static SelectedText ReadProvider(AutomationElement current,Point start,Point end){
         try{
             object raw;if(!current.TryGetCurrentPattern(TextPattern.Pattern,out raw))return null;
@@ -157,6 +179,8 @@ internal static class ForegroundSelection {
             var text=new StringBuilder();Rectangle union=Rectangle.Empty;bool tooLong=false,fallback=false;
             foreach(var range in ranges){
                 string part=range.GetText(Limit+1);if(String.IsNullOrWhiteSpace(part))continue;
+                if(ContainsInteractiveControl(range))return null;
+                part=part.Replace("\uFFFC","");if(String.IsNullOrWhiteSpace(part))continue;
                 Rectangle bounds=Rectangle.Empty;
                 try{foreach(var rawRect in range.GetBoundingRectangles()){var r=Rect(rawRect);if(!r.IsEmpty)bounds=bounds.IsEmpty?r:Rectangle.Union(bounds,r);}}
                 catch(InvalidOperationException){}catch(COMException){}
@@ -171,12 +195,13 @@ internal static class ForegroundSelection {
                     }catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
                 }
                 if(bounds.IsEmpty)continue;
+                if(bounds.Top<Math.Min(start.Y,end.Y)-32||bounds.Bottom>Math.Max(start.Y,end.Y)+32)return null;
                 if(part.Length>Limit||text.Length+part.Length+(text.Length>0?2:0)>Limit)tooLong=true;
                 else{if(text.Length>0)text.AppendLine();text.Append(part);}
                 union=union.IsEmpty?bounds:Rectangle.Union(union,bounds);
             }
             if((!tooLong&&text.Length==0)||!GestureMatches(union,start,end,fallback))return null;
-            return new SelectedText{Text=text.ToString().Trim(),Bounds=union,TooLong=tooLong};
+            return new SelectedText{Text=text.ToString().Trim(),Bounds=union,TooLong=tooLong,Fit=FitScore(union,start,end)};
         }catch(ElementNotAvailableException){return null;}catch(InvalidOperationException){return null;}catch(COMException){return null;}catch(UnauthorizedAccessException){return null;}
     }
     static SelectedText ReadElement(AutomationElement element,IntPtr hwnd,Point start,Point end,HashSet<AutomationElement> visited){
@@ -220,14 +245,16 @@ internal static class ForegroundSelection {
     }
 }
 internal sealed class SelectionPopup : PillWindow {
-    readonly Label caption,result;
+    readonly Label caption;
+    readonly TextBox result;
     readonly PillButton close,copy;
     string translated;
     internal SelectionPopup():base("upyay · selected translation",new Size(430,158)){
         ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
         caption=LabelAt("ONLINE TRANSLATION",16,7,310,25,true);
         close=Pill("×",386,7,30,26,Hide);
-        result=LabelAt("",16,34,398,80,false);result.Font=new Font("Segoe UI",11);result.AutoEllipsis=false;
+        result=new TextBox{Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,TabStop=false,BorderStyle=BorderStyle.None,BackColor=PillButton.Ink,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
+        result.SetBounds(16,34,398,80);Controls.Add(result);
         copy=Pill("Copy",16,119,80,28,delegate{if(!String.IsNullOrEmpty(translated))try{Clipboard.SetText(translated);}catch{}});
         KeyPreview=false;
     }
@@ -322,7 +349,7 @@ internal sealed class LiveSelectController:IDisposable {
             }
         }
         if(!Enabled||revision!=generation||ForegroundSelection.GetForegroundWindow()!=fg||selected==null)return;
-        if(selected.TooLong){Show(selected.Bounds,"SELECTION TOO LONG","Select a smaller fragment (up to 3000 characters).",false);return;}
+        if(selected.TooLong){Show(selected.Bounds,"SELECTION TOO LONG","Select a smaller fragment (up to 8000 characters).",false);return;}
         if(String.IsNullOrWhiteSpace(selected.Text))return;
         string pair=from.Code+"|"+to.Code;
         if(selected.Text==lastText&&pair==lastPair&&lastResult!=null){Show(selected.Bounds,"ONLINE · "+to.Name,lastResult,true);return;}
@@ -367,7 +394,7 @@ internal sealed class TranslatorWindow : PillWindow {
         Pill("Copy result",360,382,130,34,CopyResult);
         Pill("Translate",500,382,180,34,delegate{Translate(true);},true);
         liveButton=Pill("",20,428,340,39,ToggleLive);
-        Pill("Live Typer · Ctrl+Alt+Y",370,428,310,39,openTyper);
+        Pill("Live Typer / T9 · Ctrl+Alt+Y",370,428,310,39,openTyper);
         status=LabelAt("Select text in other apps after enabling Live Select.",20,480,660,38,true);
         source.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);};
         target.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);};
@@ -384,7 +411,51 @@ internal sealed class TranslatorWindow : PillWindow {
         var t=new TextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,ScrollBars=ScrollBars.Vertical,MaxLength=8000,BorderStyle=BorderStyle.FixedSingle,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
         t.SetBounds(x,y,w,h);Controls.Add(t);return t;
     }
-    TranslationLanguage From{get{return source.SelectedItem as TranslationLanguage;}} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
+    TranslationLanguage Chosen{get{return source.SelectedItem as TranslationLanguage;}}
+    TranslationLanguage From{get{
+        var selected=Chosen;if(selected==null||selected.Code!="system")return selected;
+        string code=system.TwoLetterISOLanguageName;
+        foreach(var lang in TranslationService.Languages)if(lang.Code==code||(code=="zh"&&lang.Code=="zh-CN"))return lang;
+        return TranslationService.Languages[0];
+    }} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
+    void CycleMode(){mode=(mode+1)%3;UpdateMode();Change();input.Focus();}
+    void UpdateMode(){
+        modeButton.Text=mode==0?"Translate":mode==1?"T9 only · offline":"T9 + Translate";
+        modeButton.Selected=mode!=0;target.Enabled=mode!=1;
+        outputLabel.Text=mode==1?"Corrected draft":"Translated draft";
+        spellingStatus.Text=mode==0?"T9 disabled":"Local spelling · type a word";
+    }
+    void ClearSuggestions(){
+        currentSuggestions=new string[0];currentWord=null;
+        foreach(var chip in suggestions){chip.Visible=false;chip.Text="";}
+    }
+    void ScheduleSpelling(){
+        spellVersion++;spellingTimer.Stop();ClearSuggestions();
+        if(closed||!Visible||mode==0||inserting||Chosen==null)return;
+        var span=LocalSpelling.At(input.Text,input.SelectionStart);
+        spellingStatus.Text=span.Length<2?"Local spelling · type a word":"Checking spelling…";
+        if(span.Length>=2)spellingTimer.Start();
+    }
+    async void SpellTick(){
+        if(closed||!Visible||mode==0||inserting||Chosen==null)return;
+        int version=spellVersion;string text=input.Text;var span=LocalSpelling.At(text,input.SelectionStart);
+        if(span.Length<2)return;string word=span.Read(text);
+        string tag=LocalSpelling.ResolveTag(Chosen.Code,text,system);
+        var result=await Task.Run(()=>LocalSpelling.Suggest(tag,word));
+        if(closed||!Visible||version!=spellVersion||mode==0)return;
+        if(!result.Available){spellingStatus.Text="No installed spelling dictionary for "+tag;return;}
+        currentSpan=span;currentWord=word;currentSuggestions=result.Words;
+        spellingStatus.Text=result.Words.Length==0?"Local spelling · no suggestions":"T9 suggestions · click or Tab to accept";
+        for(int i=0;i<suggestions.Length;i++){
+            suggestions[i].Visible=i<result.Words.Length;
+            if(i<result.Words.Length)suggestions[i].Text=result.Words[i];
+        }
+    }
+    void AcceptSuggestion(int index){
+        if(index<0||index>=currentSuggestions.Length||currentWord==null||currentSpan.Start+currentSpan.Length>input.TextLength||currentSpan.Read(input.Text)!=currentWord)return;
+        string replacement=currentSuggestions[index];int caret=currentSpan.Start+replacement.Length;
+        input.Text=currentSpan.Replace(input.Text,replacement);input.SelectionStart=caret;input.Focus();ScheduleSpelling();
+    }
     bool Consent(string description){
         using(var dialog=new PillWindow("Online translation",new Size(500,232))){
             dialog.Header("Online translation",500);
@@ -430,6 +501,72 @@ internal sealed class TranslatorWindow : PillWindow {
     protected override void Dispose(bool disposing){
         if(disposing&&!closed){closed=true;live.Changed-=RefreshLive;debounce.Stop();debounce.Dispose();if(request!=null)request.Cancel();}
         base.Dispose(disposing);
+    }
+}
+
+
+internal struct WordSpan {
+    internal readonly int Start,Length;
+    internal WordSpan(int start,int length){Start=start;Length=length;}
+    internal string Read(string text){return text.Substring(Start,Length);}
+    internal string Replace(string text,string replacement){return text.Substring(0,Start)+replacement+text.Substring(Start+Length);}
+}
+internal sealed class SpellingResult {
+    internal bool Available;
+    internal string[] Words=new string[0];
+}
+internal static class LocalSpelling {
+    [ComImport,Guid("8E018A9D-2415-4677-BF08-794EA61F94BB"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISpellCheckerFactory {
+        [PreserveSig] int GetSupportedLanguages(out System.Runtime.InteropServices.ComTypes.IEnumString languages);
+        [PreserveSig] int IsSupported([MarshalAs(UnmanagedType.LPWStr)] string languageTag,[MarshalAs(UnmanagedType.Bool)] out bool value);
+        [PreserveSig] int CreateSpellChecker([MarshalAs(UnmanagedType.LPWStr)] string tag,out ISpellChecker checker);
+    }
+    [ComImport,Guid("B6FD0B71-E2BC-4653-8D05-F197E412770B"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISpellChecker {
+        [PreserveSig] int GetLanguageTag(out IntPtr tag);
+        [PreserveSig] int Check([MarshalAs(UnmanagedType.LPWStr)] string text,out IntPtr errors);
+        [PreserveSig] int Suggest([MarshalAs(UnmanagedType.LPWStr)] string word,out System.Runtime.InteropServices.ComTypes.IEnumString values);
+    }
+    static bool WordChar(char c){
+        var category=Char.GetUnicodeCategory(c);
+        return Char.IsLetter(c)||category==System.Globalization.UnicodeCategory.NonSpacingMark||category==System.Globalization.UnicodeCategory.SpacingCombiningMark||c=='\''||c=='’';
+    }
+    internal static WordSpan At(string text,int caret){
+        caret=Math.Max(0,Math.Min(text.Length,caret));int a=caret,b=caret;
+        while(a>0&&WordChar(text[a-1]))a--;
+        while(b<text.Length&&WordChar(text[b]))b++;
+        return new WordSpan(a,b-a);
+    }
+    internal static string ResolveTag(string code,string text,System.Globalization.CultureInfo system){
+        if(code=="system")return system.Name;
+        if(code=="auto")code=TranslationService.Detect(text);
+        switch(code){
+            case "en":return "en-US";case "ru":return "ru-RU";case "pl":return "pl-PL";
+            case "uk":return "uk-UA";case "de":return "de-DE";case "fr":return "fr-FR";
+            case "es":return "es-ES";case "ja":return "ja-JP";case "ko":return "ko-KR";
+            case "it":return "it-IT";case "pt":return "pt-PT";case "tr":return "tr-TR";case "ar":return "ar-SA";
+            default:return code;
+        }
+    }
+    static void Release(object value){if(value!=null&&Marshal.IsComObject(value))try{Marshal.ReleaseComObject(value);}catch(InvalidComObjectException){}}
+    internal static SpellingResult Suggest(string tag,string word){
+        var result=new SpellingResult();if(String.IsNullOrEmpty(tag)||word.Length<2||word.Length>80)return result;
+        ISpellCheckerFactory factory=null;ISpellChecker checker=null;System.Runtime.InteropServices.ComTypes.IEnumString values=null;
+        try{
+            factory=(ISpellCheckerFactory)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("7AB36653-1796-484B-BDFA-E74F1DB7C1DC")));
+            bool supported;if(factory.IsSupported(tag,out supported)<0||!supported)return result;
+            if(factory.CreateSpellChecker(tag,out checker)<0||checker==null)return result;
+            result.Available=true;
+            if(checker.Suggest(word,out values)!=0||values==null)return result;
+            var list=new List<string>();var one=new string[1];
+            for(int i=0;i<32&&list.Count<4&&values.Next(1,one,IntPtr.Zero)==0;i++){
+                string value=one[0];if(!String.IsNullOrWhiteSpace(value)&&value.Length<=80&&!String.Equals(value,word,StringComparison.Ordinal)&&!list.Contains(value))list.Add(value);
+            }
+            result.Words=list.ToArray();
+        }catch(COMException){}catch(InvalidCastException){}catch(UnauthorizedAccessException){}catch(InvalidOperationException){}
+        finally{Release(values);Release(checker);Release(factory);}
+        return result;
     }
 }
 
@@ -483,33 +620,46 @@ internal sealed class TyperDestination {
 internal sealed class LiveTyperWindow : PillWindow {
     readonly TextBox input,output;
     readonly ComboBox source,target;
-    readonly Label status;
-    readonly PillButton insertButton,copyButton;
+    readonly Label status,spellingStatus,outputLabel;
+    readonly PillButton insertButton,copyButton,modeButton;
+    readonly PillButton[] suggestions=new PillButton[4];
+    readonly System.Windows.Forms.Timer spellingTimer=new System.Windows.Forms.Timer{Interval=170};
+    readonly System.Globalization.CultureInfo system=System.Globalization.CultureInfo.CurrentUICulture;
+    int mode=2,spellVersion;
+    WordSpan currentSpan;string currentWord;
+    string[] currentSuggestions=new string[0];
     readonly System.Windows.Forms.Timer debounce=new System.Windows.Forms.Timer{Interval=450};
     CancellationTokenSource request;
     TyperDestination destination;
     bool closed,inserting;
     int revision,readyRevision=-1;
-    internal LiveTyperWindow():base("upyay · Live Typer",new Size(630,382)){
+    internal LiveTyperWindow():base("upyay · Live Typer",new Size(630,446)){
         TopMost=true;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
         Header("Live Typer",630);
-        LabelAt("ONLINE · only the text you type here is sent for translation",20,59,590,24,true);
+        LabelAt("LOCAL T9 / ONLINE TRANSLATION · draft only",20,59,365,24,true);
+        modeButton=Pill("",390,58,220,30,CycleMode);
         source=Combo(20,94,260);target=Combo(350,94,260);
+        source.Items.Add(new TranslationLanguage("system","System language"));
         foreach(var lang in TranslationService.Languages){source.Items.Add(lang);if(lang.Code!="auto")target.Items.Add(lang);}
-        source.SelectedIndex=2;target.SelectedIndex=0;
+        source.SelectedIndex=0;target.SelectedIndex=0;
         Pill("⇄",287,92,56,35,Swap);
         LabelAt("Type in your language",20,134,286,25,true);
-        LabelAt("Translated draft",324,134,286,25,true);
+        outputLabel=LabelAt("Translated draft",324,134,286,25,true);
         input=Editor(20,163,286,132,false);output=Editor(324,163,286,132,true);
-        status=LabelAt("",20,299,590,29,true);
-        copyButton=Pill("Copy",20,336,125,36,Copy);
-        Pill("Clear",155,336,100,36,delegate{input.Clear();input.Focus();});
-        insertButton=Pill("Insert · Ctrl+Enter",365,336,245,36,delegate{Insert();},true);
+        spellingStatus=LabelAt("",20,299,590,22,true);
+        for(int i=0;i<suggestions.Length;i++){int index=i;suggestions[i]=Pill("",20+149*i,324,141,32,delegate{AcceptSuggestion(index);});suggestions[i].Visible=false;}
+        status=LabelAt("",20,362,590,30,true);
+        copyButton=Pill("Copy",20,400,125,36,Copy);
+        Pill("Clear",155,400,100,36,delegate{input.Clear();input.Focus();});
+        insertButton=Pill("Insert · Ctrl+Enter",365,400,245,36,delegate{Insert();},true);
         input.TextChanged+=delegate{Change();};
         source.SelectedIndexChanged+=delegate{Change();};target.SelectedIndexChanged+=delegate{Change();};
         debounce.Tick+=delegate{debounce.Stop();Translate();};
-        VisibleChanged+=delegate{if(!Visible&&!inserting){debounce.Stop();if(request!=null)request.Cancel();}};
-        UpdateActions();
+        spellingTimer.Tick+=delegate{spellingTimer.Stop();SpellTick();};
+        input.KeyUp+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right||e.KeyCode==Keys.Up||e.KeyCode==Keys.Down||e.KeyCode==Keys.Home||e.KeyCode==Keys.End)ScheduleSpelling();};
+        input.MouseUp+=delegate{ScheduleSpelling();};
+        VisibleChanged+=delegate{if(!Visible){spellVersion++;spellingTimer.Stop();ClearSuggestions();if(!inserting){debounce.Stop();if(request!=null)request.Cancel();}}};
+        UpdateMode();UpdateActions();
     }
     ComboBox Combo(int x,int y,int width){
         var box=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=PillButton.Surface,ForeColor=PillButton.White,IntegralHeight=false,DropDownHeight=210};
@@ -535,16 +685,17 @@ internal sealed class LiveTyperWindow : PillWindow {
         }
         Activate();input.Focus();
         status.Text=destination==null?"Type a draft. Copy result for use in another app.":"Type a draft. Insert returns it to the original input field.";
-        if(input.TextLength>0&&!Ready)Change();
+        if(input.TextLength>0&&!Ready)Change();else ScheduleSpelling();
     }
     void Change(){
         revision++;readyRevision=-1;debounce.Stop();if(request!=null)request.Cancel();
-        output.Clear();UpdateActions();
+        output.Clear();UpdateActions();ScheduleSpelling();
         if(input.TextLength==0){status.Text="Start typing…";return;}
+        if(mode==1){output.Text=input.Text;readyRevision=revision;status.Text="Local draft · review before inserting";UpdateActions();return;}
         if(Visible&&!inserting){status.Text="Waiting for typing to pause…";debounce.Start();}
     }
     async void Translate(){
-        if(closed||!Visible||inserting||From==null||To==null||String.IsNullOrWhiteSpace(input.Text))return;
+        if(closed||!Visible||inserting||mode==1||From==null||To==null||String.IsNullOrWhiteSpace(input.Text))return;
         int current=revision;var cts=new CancellationTokenSource();if(request!=null)request.Cancel();request=cts;
         status.Text="Translating…";
         try{
@@ -555,9 +706,10 @@ internal sealed class LiveTyperWindow : PillWindow {
         finally{if(request==cts)request=null;cts.Dispose();}
     }
     void Swap(){
-        if(From==null||To==null||From.Code=="auto")return;
-        int a=source.SelectedIndex,b=target.SelectedIndex;string result=Ready?output.Text:null;
-        source.SelectedIndex=b+1;target.SelectedIndex=a-1;if(result!=null)input.Text=result;input.Focus();
+        if(mode==1||From==null||To==null||From.Code=="auto")return;
+        int a=target.Items.IndexOf(From),b=source.Items.IndexOf(To);if(a<0||b<0)return;
+        string result=Ready?output.Text:null;
+        source.SelectedIndex=b;target.SelectedIndex=a;if(result!=null)input.Text=result;input.Focus();
     }
     bool CopyText(){
         if(!Ready)return false;
@@ -566,7 +718,7 @@ internal sealed class LiveTyperWindow : PillWindow {
     }
     void Copy(){if(CopyText())status.Text="Copied · paste wherever you want.";}
     async void Insert(){
-        if(!Ready){status.Text="Wait for the latest translation before inserting.";return;}
+        if(!Ready){status.Text="Wait for the current draft before inserting.";return;}
         if(!CopyText())return;
         var field=destination;
         if(field==null){status.Text="Copied. Open Live Typer from a text field with Ctrl+Alt+Y for direct insert.";return;}
@@ -591,10 +743,12 @@ internal sealed class LiveTyperWindow : PillWindow {
         }
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
-        if(keyData==(Keys.Control|Keys.Enter)){Insert();return true;}return base.ProcessCmdKey(ref msg,keyData);
+        if(keyData==(Keys.Control|Keys.Enter)){Insert();return true;}
+        if(keyData==Keys.Tab&&input.Focused&&currentSuggestions.Length>0){AcceptSuggestion(0);return true;}
+        return base.ProcessCmdKey(ref msg,keyData);
     }
     protected override void Dispose(bool disposing){
-        if(disposing&&!closed){closed=true;debounce.Stop();debounce.Dispose();if(request!=null)request.Cancel();destination=null;}
+        if(disposing&&!closed){closed=true;spellVersion++;spellingTimer.Stop();spellingTimer.Dispose();debounce.Stop();debounce.Dispose();if(request!=null)request.Cancel();destination=null;}
         base.Dispose(disposing);
     }
 }

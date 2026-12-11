@@ -197,7 +197,7 @@ internal sealed class Island : Form
         popup.Add("Control center", false, ShowAppearance);
         popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
         popup.Add("Translator · Ctrl+Alt+T",false,ShowTranslator);
-        popup.Add("Live Typer · Ctrl+Alt+Y",false,ShowTyper);
+        popup.Add("Live Typer / T9 · Ctrl+Alt+Y",false,ShowTyper);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
             manuallyHidden = false; hoverUntil = clock.ElapsedMilliseconds + 1200; Toggle();
         });
@@ -255,8 +255,8 @@ internal sealed class Island : Form
             if(shuttingDown)return;
             if(!typerConsent){
                 using(var dialog=new PillWindow("Live Typer",new Size(500,233))){
-                    dialog.Header("Live Typer · online",500);
-                    dialog.LabelAt("The draft you type in the Live Typer window is translated online using MyMemory. No other keyboard input is read. Insert is explicit and never sends a message.",20,62,460,100,true);
+                    dialog.Header("Live Typer / T9",500);
+                    dialog.LabelAt("T9 uses local Windows spelling dictionaries. Translation modes send only the draft typed here to MyMemory. No other keyboard input is read. Insert is explicit and never sends a message.",20,62,460,100,true);
                     dialog.Pill("Cancel",20,174,220,38,dialog.Close);
                     dialog.Pill("Enable",252,174,228,38,delegate{dialog.DialogResult=DialogResult.OK;dialog.Close();},true);
                     if(dialog.ShowDialog()!=DialogResult.OK)return;
