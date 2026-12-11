@@ -243,7 +243,7 @@ internal sealed class Island : Form
         });
         popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; modules.ApplyTopMost(TopMost); SyncGlass(); });
         popup.Add("Workspace", false, ShowWorkspace);
-        popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; if(!fullscreenHide)modules.SetFullscreen(false); });
+        popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; if(!fullscreenHide){modules.SetFullscreen(false);nativeTaskbar.SetFullscreen(false);} });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
             if(!manuallyHidden) hoverUntil = clock.ElapsedMilliseconds + 1600;
@@ -462,7 +462,7 @@ internal sealed class Island : Form
         if(clockState.Expired()){System.Media.SystemSounds.Asterisk.Play();tray.ShowBalloonTip(3500,"upyay timer","Time is up.",ToolTipIcon.Info);}
         if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();nativeTaskbar.Tick();TickUpdates(now);refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
         if(now-lastFullscreenCheck>=150) {
-            bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous)modules.SetFullscreen(fullscreen);
+            bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous){modules.SetFullscreen(fullscreen);nativeTaskbar.SetFullscreen(fullscreen);}
             IntPtr fg=GetForegroundWindow();
             if(WindowOrder.External(fg)){
                 bool changed=fg!=lastExternalForeground;lastExternalForeground=fg;
