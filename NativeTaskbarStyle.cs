@@ -210,12 +210,12 @@ internal sealed class NativeTaskbarStyle : IDisposable {
             ClearMarker();return true;
         }catch{return false;}
     }
-    void HideRim(){if(rim!=null){rim.Dispose();rim=null;}}
+    void HideRim(bool fade=false){if(rim==null)return;if(fade){rim.FadeOut();return;}rim.Dispose();rim=null;}
     void UpdateRim(){if(fullscreen||current==null||!enabled){HideRim();return;}if(rim==null)rim=new NativeTaskbarRim();rim.Display(current.Bar,current.Regions,rimColor);}
     internal void SetTheme(Color color){if(rimColor==color)return;rimColor=color;UpdateRim();}
     internal void SetFullscreen(bool value){fullscreen=value;UpdateRim();}
-    void Restore(){
-        HideRim();if(current==null)return;
+    void Restore(bool fade=false){
+        HideRim(fade);if(current==null)return;
         if(Matches(current)){if(!RestoreOriginal(current))return;}
         else RestoreBackdrop(current);
         current=null;ClearMarker();
@@ -243,7 +243,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
         UpdateRim();return true;
     }
     internal void Toggle(){
-        if(enabled){enabled=false;Restore();return;}
+        if(enabled){enabled=false;Restore(true);return;}
         if(!NativeVisible()){PillNotice.Show("Native taskbar","Turn off Windows taskbar auto-hide before trying this style.");return;}
         enabled=true;announced=false;next=0;Tick();
     }
@@ -274,7 +274,8 @@ internal sealed class NativeTaskbarRim : Form {
     GlassLayer layer;
     List<Rectangle> outlines;
     Color rimColor;
-    bool failed;
+    bool failed,fading;
+    byte alpha;
     internal NativeTaskbarRim(){
         FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
         StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
@@ -284,10 +285,11 @@ internal sealed class NativeTaskbarRim : Form {
     internal void Display(Rectangle bar,List<Rectangle> regions,Color color){
         if(failed)return;rimColor=color;outlines=new List<Rectangle>(regions);Bounds=bar;
         if(layer==null){layer=new GlassLayer(this,delegate{});layer.Configure(true,100,false,false);}
-        if(!Visible)Show();
-        Render();
+        if(!Visible||fading){fading=false;Show();byte from=alpha;UiMotion.Begin(this,this,280,t=>{alpha=(byte)Math.Round(UiMotion.Mix(from,255,UiMotion.Out(t)));Render();});}
+        else Render();
         if(!layer.Active){failed=true;Hide();}
     }
+    internal void FadeOut(){if(fading||!Visible)return;fading=true;byte from=alpha;UiMotion.Begin(this,this,260,t=>{alpha=(byte)Math.Round(UiMotion.Mix(from,0,UiMotion.Out(t)));Render();},delegate{Hide();fading=false;});}
     void Render(){
         if(layer==null||!layer.Active||outlines==null)return;
         layer.Present(delegate(Graphics g){
@@ -296,9 +298,9 @@ internal sealed class NativeTaskbarRim : Form {
                 var rect=new RectangleF(r.X+1.0f,r.Y+1.0f,r.Width-2f,r.Height-2f);
                 if(rect.Width<4||rect.Height<4)continue;
                 using(var path=Island.Round(rect,rect.Height/2f))
-                    GlassSurface.PaintOptics(g,path,rect,rimColor);
+                    GlassSurface.PaintOptics(g,path,rect,rimColor,.58f);
             }
-        });
+        },alpha);
     }
     protected override void OnPaintBackground(PaintEventArgs e){}
     protected override void WndProc(ref Message m){
@@ -307,5 +309,5 @@ internal sealed class NativeTaskbarRim : Form {
         if(layer!=null&&layer.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){layer.ValidatePaint();Render();m.Result=IntPtr.Zero;return;}}
         base.WndProc(ref m);
     }
-    protected override void Dispose(bool disposing){if(disposing&&layer!=null){layer.Dispose();layer=null;}base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){UiMotion.Cancel(this);if(layer!=null){layer.Dispose();layer=null;}}base.Dispose(disposing);}
 }

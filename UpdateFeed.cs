@@ -28,7 +28,7 @@ internal static class UpdateFeed {
     static object[] Array(Dictionary<string,object> d,string key){return Value(d,key) as object[]??new object[0];}
     static Dictionary<string,object> Fetch(HttpClient client,string path){
         using(var response=client.GetAsync(Api+path).GetAwaiter().GetResult()){
-            response.EnsureSuccessStatusCode();
+            if(!response.IsSuccessStatusCode)throw new HttpRequestException("GitHub HTTP "+(int)response.StatusCode+" ("+response.ReasonPhrase+").");
             string json=response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
             var parser=new JavaScriptSerializer{MaxJsonLength=512*1024,RecursionLimit=32};
             return Dict(parser.DeserializeObject(json));
@@ -75,7 +75,9 @@ internal static class UpdateFeed {
                 if(run.ArtifactId<=0)return new UpdateCheckResult{Error="No current artifact for the latest successful build."};
                 return new UpdateCheckResult{Offer=run};
             }
-        }catch{return new UpdateCheckResult{Error="GitHub update metadata is unavailable right now."};}
+        }catch(HttpRequestException ex){return new UpdateCheckResult{Error=ex.Message.StartsWith("GitHub HTTP ",StringComparison.Ordinal)?ex.Message:"GitHub connection failed. Check your internet connection."};}
+        catch(TaskCanceledException){return new UpdateCheckResult{Error="GitHub update check timed out."};}
+        catch{return new UpdateCheckResult{Error="GitHub update metadata is unavailable right now."};}
     }
 }
 internal sealed class UpdatePanel:QuickPanel {

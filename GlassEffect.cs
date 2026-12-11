@@ -68,23 +68,23 @@ internal static class GlassSurface {
         PaintOptics(g,shape,rect,rim);
         g.Restore(state);
     }
-    internal static void PaintOptics(Graphics g,GraphicsPath shape,RectangleF rect,Color rim){
+    internal static void PaintOptics(Graphics g,GraphicsPath shape,RectangleF rect,Color rim,float strength=1f){
         if(rect.Width<3||rect.Height<3)return;
         var state=g.Save();g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         // Gentle top reflection; the material stays transparent and the icons remain opaque.
         using(var b=new LinearGradientBrush(rect,Color.Transparent,Color.Transparent,90f)){
-            b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.12f,.42f,1f},Colors=new[]{Color.FromArgb(25,255,255,255),Color.FromArgb(8,255,255,255),Color.Transparent,Color.Transparent}};
+            b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.12f,.42f,1f},Colors=new[]{Color.FromArgb((int)Math.Round(25*strength),255,255,255),Color.FromArgb((int)Math.Round(8*strength),255,255,255),Color.Transparent,Color.Transparent}};
             g.FillPath(b,shape);
         }
         // Stroke lies fully inside the antialiased silhouette instead of being clipped by the HWND.
         Color highlight=Color.FromArgb((rim.R+3*255)/4,(rim.G+3*255)/4,(rim.B+3*255)/4);
         using(var outline=Inset(shape,rect,.75f))
         using(var b=new LinearGradientBrush(rect,Color.Transparent,Color.Transparent,90f)){
-            b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.18f,.48f,.78f,1f},Colors=new[]{Color.FromArgb(155,highlight),Color.FromArgb(78,highlight),Color.FromArgb(23,highlight),Color.FromArgb(42,highlight),Color.FromArgb(100,highlight)}};
+            b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.18f,.48f,.78f,1f},Colors=new[]{Color.FromArgb((int)Math.Round(155*strength),highlight),Color.FromArgb((int)Math.Round(78*strength),highlight),Color.FromArgb((int)Math.Round(23*strength),highlight),Color.FromArgb((int)Math.Round(42*strength),highlight),Color.FromArgb((int)Math.Round(100*strength),highlight)}};
             using(var p=new Pen(b,1.05f){LineJoin=LineJoin.Round})g.DrawPath(p,outline);
         }
         using(var inner=Inset(shape,rect,1.8f))
-        using(var p=new Pen(Color.FromArgb(22,255,255,255),.75f){LineJoin=LineJoin.Round})g.DrawPath(p,inner);
+        using(var p=new Pen(Color.FromArgb((int)Math.Round(22*strength),255,255,255),.75f){LineJoin=LineJoin.Round})g.DrawPath(p,inner);
         g.Restore(state);
     }
 }
@@ -113,7 +113,7 @@ internal sealed class PillComposition:IDisposable {
     static Type compositorType,visualType,geometryType,spriteType;
     ITarget target;
     object sprite,geometry,clip,brush,root,bodySprite,bodyClip;
-    Rectangle previousTop,previousBody;float radius;
+    Rectangle previousTop,previousBody;float radius;byte opacity=255;
     static Type WinType(string name){return Type.GetType("Windows.UI.Composition."+name+", Windows, ContentType=WindowsRuntime",true);}
     static object Invoke(Type type,object instance,string method,params object[] args){
         foreach(var m in type.GetMethods()){if(m.Name==method&&m.GetParameters().Length==args.Length)return m.Invoke(instance,args);}
@@ -182,6 +182,7 @@ internal sealed class PillComposition:IDisposable {
             previousTop=top;previousBody=body;radius=r;return true;
         }catch{return false;}
     }
+    internal void SetOpacity(byte value){if(opacity==value)return;try{Set(visualType,root,"Opacity",value/255f);opacity=value;}catch{}}
     private static void Close(object obj){try{var d=obj as IDisposable;if(d!=null)d.Dispose();}catch{}}
     public void Dispose(){try{if(target!=null)target.Root=null;}catch{}Close(bodyClip);Close(bodySprite);Close(clip);Close(geometry);Close(brush);Close(sprite);Close(root);target=null;clip=geometry=brush=sprite=root=bodyClip=bodySprite=null;}
 }
@@ -194,6 +195,7 @@ internal sealed class GlassBackdrop:Form {
         BackColor=Color.Black;AutoScaleMode=AutoScaleMode.None;TopMost=true;
     }
     internal bool Prepare(){if(system)return GlassEffect.TryBackdrop(Handle);composition=PillComposition.TryCreate(Handle);return composition!=null;}
+    internal void SetReveal(byte alpha){if(composition!=null)composition.SetOpacity(alpha);}
     internal bool Shape(Rectangle top,Rectangle body,float radius){return system||(composition!=null&&composition.Resize(top,body,radius));}
     protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.ExStyle|=0x08000000|0x80|0x20;if(system)cp.Style|=0x00040000;else cp.ExStyle|=0x00200000;return cp;}}
     protected override bool ShowWithoutActivation{get{return true;}}
@@ -279,9 +281,10 @@ internal sealed class GlassLayer:IDisposable {
         uint flags=0x10|0x40;if(!geometry)flags|=0x1|0x2;if(!order)flags|=0x4;
         SetWindowPos(window.Handle,after,bounds.X,bounds.Y,bounds.Width,bounds.Height,flags);
     }
-    internal void Sync(Rectangle top,Rectangle extension,float radius){
-        if(!Active||!Native||!owner.Visible){HideBackdrops();return;}
+    internal void Sync(Rectangle top,Rectangle extension,float radius,byte alpha=255){
+        if(!Active||!Native||!owner.Visible||alpha==0){HideBackdrops();return;}
         if(header==null)return;
+        header.SetReveal(alpha);
         if(systemAcrylic&&!extension.IsEmpty&&body==null){body=new GlassBackdrop(systemAcrylic);if(!body.Prepare()){body.Dispose();body=null;Native=false;HideBackdrops();return;}}
         if(!systemAcrylic){
             if(!header.Shape(top,extension,radius)){Native=false;HideBackdrops();return;}
@@ -303,14 +306,14 @@ internal sealed class GlassLayer:IDisposable {
         if(!Active||queued||disposed||!owner.IsHandleCreated)return;
         queued=true;try{owner.BeginInvoke((Action)delegate{queued=false;if(Active&&!disposed&&owner.Visible)render();});}catch(InvalidOperationException){queued=false;}
     }
-    internal void Present(Action<Graphics> paint){
+    internal void Present(Action<Graphics> paint,byte alpha=255){
         if(!Active||rendering||disposed||!owner.Visible||owner.Width<1||owner.Height<1)return;
         rendering=true;
         try{
             if(!Buffer(owner.Width,owner.Height)){Fail();return;}
             using(var g=Graphics.FromImage(bitmap)){g.CompositingMode=System.Drawing.Drawing2D.CompositingMode.SourceCopy;g.Clear(Color.Transparent);g.CompositingMode=System.Drawing.Drawing2D.CompositingMode.SourceOver;paint(g);}
             var position=new PointNative(owner.Left,owner.Top);var size=new SizeNative(owner.Width,owner.Height);var source=new PointNative(0,0);
-            var blend=new Blend{Opacity=255,Alpha=1};
+            var blend=new Blend{Opacity=alpha,Alpha=1};
             if(!UpdateLayeredWindow(owner.Handle,IntPtr.Zero,ref position,ref size,dc,ref source,0,ref blend,2)){Fail();}
         }finally{rendering=false;}
     }
