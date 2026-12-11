@@ -38,6 +38,10 @@ namespace VioletOS {
             var narrow=new Rectangle(0,0,200,100);if(DockEdgeLayout.TryPlace(narrow,220,54,0,true,8,new List<Rectangle>(),out edge))return 11;
             var offset=new Rectangle(-1920,150,1920,1000);
             if(!DockEdgeLayout.TryPlace(offset,90,54,-1850,true,8,new List<Rectangle>(),out edge)||edge.Top!=158||!offset.Contains(edge))return 12;
+            Rectangle a=new Rectangle(50,400,120,54),b=new Rectangle(50,978,120,54);
+            if(DockMotion.Duration(a,b)<=DockMotion.Duration(a,new Rectangle(50,410,120,54)))return 13;
+            if(DockMotion.Interpolate(a,b,0)!=a||DockMotion.Interpolate(a,b,1)!=b)return 14;
+            var middle=DockMotion.Interpolate(a,b,0.5);if(middle.Y<=a.Y||middle.Y>=b.Y||middle.Width!=a.Width)return 15;
             return 0;
         }
         [STAThread] static int Main(string[] args) {

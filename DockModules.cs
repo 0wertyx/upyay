@@ -113,6 +113,17 @@ internal static class DockEdgeLayout {
         return !result.IsEmpty;
     }
 }
+internal static class DockMotion {
+    internal static double Duration(Rectangle from,Rectangle to){
+        double dx=(double)to.X-from.X,dy=(double)to.Y-from.Y;
+        double distance=Math.Sqrt(dx*dx+dy*dy);
+        return Math.Max(280,Math.Min(680,220+14*Math.Sqrt(distance)));
+    }
+    internal static Rectangle Interpolate(Rectangle a,Rectangle b,double t){
+        t=Math.Max(0,Math.Min(1,t));
+        return new Rectangle(a.X+(int)Math.Round((b.X-a.X)*t),a.Y+(int)Math.Round((b.Y-a.Y)*t),a.Width+(int)Math.Round((b.Width-a.Width)*t),a.Height+(int)Math.Round((b.Height-a.Height)*t));
+    }
+}
 internal sealed class DockManager : IDisposable {
     internal const int Height=54;
     internal readonly DockItem[] Items={new DockItem(DockKind.Start),new DockItem(DockKind.Apps),new DockItem(DockKind.Sound),new DockItem(DockKind.Network),new DockItem(DockKind.Power),new DockItem(DockKind.Clock)};
@@ -124,6 +135,17 @@ internal sealed class DockManager : IDisposable {
     private bool enabled,disposed,network,fullscreen;
     private DockItem activeDrag;
     private string layoutStamp;
+    private readonly HashSet<DockFloat> animating=new HashSet<DockFloat>();
+    private FramePump motionPump;
+    private readonly List<DockFloat> motionScratch=new List<DockFloat>();
+    internal void RegisterMotion(DockFloat window,Rectangle destination){
+        animating.Add(window);
+        if(motionPump==null)motionPump=new FramePump(host,AdvanceMotion);
+        motionPump.Start(DisplayCadence.RefreshRate(Screen.FromRectangle(destination)));
+    }
+    internal void UnregisterMotion(DockFloat window){animating.Remove(window);if(animating.Count==0&&motionPump!=null)motionPump.Stop();}
+    private void AdvanceMotion(){long now=Stopwatch.GetTimestamp();motionScratch.Clear();motionScratch.AddRange(animating);foreach(var window in motionScratch)if(animating.Contains(window))window.Animate(now);}
+    private void StopMotion(){foreach(var window in new List<DockFloat>(animating))window.AbortSnap();if(motionPump!=null){motionPump.Dispose();motionPump=null;}animating.Clear();}
     private int battery=-1;
     private bool charging;
     internal bool Dragging {get{return activeDrag!=null;}}
@@ -141,14 +163,14 @@ internal sealed class DockManager : IDisposable {
     internal void Toggle(){SetEnabled(!enabled);}
     internal void SetEnabled(bool value){
         enabled=value;activeDrag=null;layoutStamp=null;
-        if(!enabled){foreach(var m in Items)if(m.Window!=null){m.Window.AbortSnap();m.Window.Hide();}apps.Dispose();}
+        if(!enabled){foreach(var m in Items)if(m.Window!=null){m.Window.AbortSnap();m.Window.Hide();}apps.Dispose();StopMotion();}
         else{NormalizeAttached();Refresh();ShowFloating();}
         Save();host.RelayoutDock();
     }
     internal void Reset(){
-        activeDrag=null;
+        activeDrag=null;ReleaseAttachedForMotion();
         foreach(var m in Items){m.Side=0;m.X=m.Y=int.MinValue;if(m.Window!=null)m.Window.AbortSnap();}
-        if(enabled)ShowFloating();Save();host.RelayoutDock();
+        if(enabled)ShowFloating(true);Save();host.RelayoutDock();
     }
     private void NormalizeAttached(){
         while(TotalWidth*scale>Screen.PrimaryScreen.Bounds.Width-16){
@@ -223,20 +245,29 @@ internal sealed class DockManager : IDisposable {
         var b=new StringBuilder();foreach(var display in Screen.AllScreens){b.Append(display.DeviceName).Append(display.Bounds).Append(display.WorkingArea);}
         b.Append(host.DockTargetBounds);return b.ToString();
     }
-    private void ShowFloating(){
+    private void ShowFloating(bool animate=false){
         var obstacles=new List<Rectangle>{host.DockTargetBounds};
         foreach(var m in Items){
             if(m.Side!=0){if(m.Window!=null)m.Window.Hide();continue;}
             var w=EnsureWindow(m);Rectangle desired=Preferred(m);var screen=Screen.FromRectangle(desired);
             bool top=DockEdgeLayout.PreferTop(screen.WorkingArea,desired.Top+desired.Height/2);
             Rectangle r=Place(m,desired,screen,top,obstacles);
-            Remember(m,r);obstacles.Add(r);w.Bounds=r;w.ApplyTheme();
+            Remember(m,r);obstacles.Add(r);w.ApplyTheme();
+            if(animate&&w.Visible&&!fullscreen&&w.Bounds!=r)w.Snap(r,null);
+            else {w.AbortSnap();w.Bounds=r;}
             if(fullscreen)w.Hide();else if(!w.Visible)w.Show();
         }
         layoutStamp=LayoutStamp();
     }
+    private void ReleaseAttachedForMotion(){
+        if(!enabled)return;
+        var starts=new Dictionary<DockItem,Rectangle>();var origin=host.Visible?host.Bounds:host.DockTargetBounds;
+        foreach(var m in Items)if(m.Side!=0){var r=AttachedRect(m);starts[m]=new Rectangle(origin.Left+(int)Math.Round(r.X*scale),origin.Top+(int)Math.Round(r.Y*scale),Px(m.Width),Px(Height));}
+        foreach(var entry in starts){var m=entry.Key;m.Side=0;var w=EnsureWindow(m);w.AbortSnap();w.Bounds=entry.Value;w.ApplyTheme();if(!fullscreen&&!w.Visible)w.Show();}
+        if(starts.Count>0)host.RelayoutDock();
+    }
     private void MoveAll(bool top){
-        activeDrag=null;
+        activeDrag=null;if(!top)ReleaseAttachedForMotion();
         foreach(var m in Items){
             if(m.Window!=null)m.Window.AbortSnap();
             if(!top)m.Side=0;
@@ -244,9 +275,9 @@ internal sealed class DockManager : IDisposable {
             var desired=Preferred(m);var screen=Screen.FromRectangle(desired);var work=screen.WorkingArea;
             m.X=desired.X;m.Y=top?work.Top+EdgeGap:work.Bottom-Px(Height)-EdgeGap;
         }
-        if(enabled){ShowFloating();host.RelayoutDock();}Save();
+        if(enabled){ShowFloating(true);host.RelayoutDock();}Save();
     }
-    internal void UpdateTheme(){if(!enabled)return;if(!Dragging)ShowFloating();else foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
+    internal void UpdateTheme(){if(!enabled)return;if(!Dragging)ShowFloating(true);else foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
     internal void SetFullscreen(bool hide){fullscreen=hide;SyncVisibility();}
     private void SyncVisibility(){
         if(!enabled||Dragging)return;
@@ -254,7 +285,7 @@ internal sealed class DockManager : IDisposable {
     }
     internal void Refresh(){
         if(!enabled)return;
-        if(!Dragging&&layoutStamp!=null&&layoutStamp!=LayoutStamp()){NormalizeAttached();ShowFloating();host.RelayoutDock();Save();}
+        if(!Dragging&&layoutStamp!=null&&layoutStamp!=LayoutStamp()){NormalizeAttached();ShowFloating(true);host.RelayoutDock();Save();}
         apps.Refresh();
         try{network=NetworkInterface.GetIsNetworkAvailable();}catch{network=false;}
         try{PowerStatus p=SystemInformation.PowerStatus;battery=p.BatteryChargeStatus==BatteryChargeStatus.Unknown||(p.BatteryChargeStatus&BatteryChargeStatus.NoSystemBattery)!=0?-1:(int)Math.Round(p.BatteryLifePercent*100);charging=p.PowerLineStatus==PowerLineStatus.Online;}catch{battery=-1;charging=false;}
@@ -291,7 +322,7 @@ internal sealed class DockManager : IDisposable {
             Rectangle destination=host.PredictDockBounds(m,side);
             w.Snap(destination,delegate{
                 m.Side=side;w.Hide();activeDrag=null;host.RelayoutDock();
-                ShowFloating();Save();SyncVisibility();
+                ShowFloating(true);Save();SyncVisibility();
             });
         }else{
             var screen=Screen.FromPoint(cursor);bool top=DockEdgeLayout.PreferTop(screen.WorkingArea,cursor.Y);
@@ -318,7 +349,7 @@ internal sealed class DockManager : IDisposable {
     private void EditStyle(DockItem item){
         using(var dialog=new PillWindow(item.Kind+" · style",new Size(510,450))){
             dialog.Header(item.Kind+" · style",510);
-            dialog.LabelAt("Floating appearance. Attached pills inherit the island theme.",20,65,470,40,true);
+            dialog.LabelAt("Floating appearance. Glass follows Control center; attached pills inherit the island theme.",20,65,470,40,true);
             int size=item.SizePercent, radius=item.OwnStyle?item.Radius:27, opacity=item.OwnStyle?item.Opacity:Theme.Opacity;
             Color bg=item.OwnStyle?item.Background:Theme.Background,line=item.OwnStyle?item.Border:Theme.Border;
             var sizeLabel=dialog.LabelAt(size+"%",240,117,90,35);
@@ -352,7 +383,7 @@ internal sealed class DockManager : IDisposable {
     private static string Hex(Color c){return String.Format("#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}
     private static bool ParseHex(string s,out Color color){int n;color=Color.Black;if(s.Length!=7||s[0]!='#'||!Int32.TryParse(s.Substring(1),System.Globalization.NumberStyles.HexNumber,System.Globalization.CultureInfo.InvariantCulture,out n))return false;color=Color.FromArgb(255,(n>>16)&255,(n>>8)&255,n&255);return true;}
     private void ApplyStyle(DockItem item){
-        if(enabled){NormalizeAttached();ShowFloating();host.RelayoutDock();}Save();
+        if(enabled){NormalizeAttached();ShowFloating(true);host.RelayoutDock();}Save();
     }
     private static void DrawText(Graphics g,string s,Font f,Color color,RectangleF r){
         using(var b=new SolidBrush(color))using(var format=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap})g.DrawString(s,f,b,r,format);
@@ -440,12 +471,14 @@ internal sealed class DockManager : IDisposable {
             if(dialog.ShowDialog()==DialogResult.OK&&target!=IntPtr.Zero)OpenApps.Activate(target);
         }
     }
-    public void Dispose(){if(disposed)return;disposed=true;foreach(var m in Items)if(m.Window!=null)m.Window.Dispose();apps.Dispose();text.Dispose();tiny.Dispose();}
+    public void Dispose(){if(disposed)return;disposed=true;StopMotion();foreach(var m in Items)if(m.Window!=null)m.Window.Dispose();apps.Dispose();text.Dispose();tiny.Dispose();}
 }
 
 internal sealed class DockFloat:Form {
     readonly DockManager manager;readonly DockItem item;
-    FramePump frames;readonly Stopwatch timer=new Stopwatch();
+    long motionStarted;double motionDuration;
+    bool animating;
+    private bool glassActive,glassReady,applyingGlass;
     Point pressed,grab;bool held,drag;
     Rectangle start,target;Action done;
     internal DockFloat(DockManager manager,DockItem item){
@@ -455,14 +488,26 @@ internal sealed class DockFloat:Form {
         Size=new Size((int)Math.Round(item.Width*manager.Scale),(int)Math.Round(DockManager.Height*manager.Scale));
     }
     protected override bool ShowWithoutActivation{get{return true;}}
-    internal void ApplyTheme(){Opacity=(item.OwnStyle?item.Opacity:manager.Theme.Opacity)/100.0;UpdateShape();Invalidate();}
+    internal void ApplyTheme(){
+        if(applyingGlass)return;applyingGlass=true;glassReady=true;
+        try{glassActive=GlassEffect.Apply(this,manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity);}
+        finally{applyingGlass=false;}
+        UpdateShape();Invalidate();
+    }
+    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(glassReady&&!applyingGlass)ApplyTheme();}
+    protected override void OnPaintBackground(PaintEventArgs e){if(glassActive)GlassEffect.Clear(e.Graphics,ClientRectangle);else base.OnPaintBackground(e);}
+    protected override void WndProc(ref Message m){base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyTheme();}
     protected override void OnResize(EventArgs e){base.OnResize(e);UpdateShape();}
     private void UpdateShape(){if(Width<3||Height<3||manager==null||item==null)return;using(var path=Island.Round(new RectangleF(0,0,Width,Height),(item.OwnStyle?item.Radius:27)*manager.Scale)){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.ScaleTransform(manager.Scale,manager.Scale);
-        using(var path=Island.Round(new RectangleF(0.5f,0.5f,item.Width-1,DockManager.Height-1),item.OwnStyle?item.Radius:27))
-        using(var b=new SolidBrush(item.OwnStyle?item.Background:manager.Theme.Background))using(var p=new Pen(item.OwnStyle?item.Border:manager.Theme.Border)){g.FillPath(b,path);g.DrawPath(p,path);}
-        manager.Draw(g,item,new RectangleF(0,0,item.Width,DockManager.Height));
+        float logicalWidth=Width/manager.Scale;
+        Color background=item.OwnStyle?item.Background:manager.Theme.Background,border=item.OwnStyle?item.Border:manager.Theme.Border;
+        using(var path=Island.Round(new RectangleF(0.6f,0.6f,logicalWidth-1.2f,DockManager.Height-1.2f),item.OwnStyle?item.Radius:27)){
+            if(!glassActive)using(var b=new LinearGradientBrush(new RectangleF(0,0,logicalWidth,DockManager.Height),background,ControlPaint.Dark(background,0.23f),90f))g.FillPath(b,path);
+            using(var p=new Pen(glassActive?GlassEffect.Rim(border):border))g.DrawPath(p,path);
+        }
+        manager.Draw(g,item,new RectangleF(0,0,logicalWidth,DockManager.Height));
     }
     protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button!=MouseButtons.Left)return;bool interrupted=InterruptSnap();held=true;drag=interrupted;pressed=System.Windows.Forms.Cursor.Position;grab=e.Location;Capture=true;if(interrupted)manager.BeginDrag(item);}
     protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(!held)return;Point now=System.Windows.Forms.Cursor.Position;if(!drag&&(Math.Abs(now.X-pressed.X)>5||Math.Abs(now.Y-pressed.Y)>5)){drag=true;manager.BeginDrag(item);}if(drag)manager.Move(item,now,grab);}
@@ -473,9 +518,21 @@ internal sealed class DockFloat:Form {
         if(drag)manager.Drop(item,System.Windows.Forms.Cursor.Position);else manager.Click(item,e.X/manager.Scale);drag=false;
     }
     protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(held&&!Capture){held=false;if(drag)manager.CancelDrag(item);drag=false;}}
-    internal void Snap(Rectangle destination,Action completed){start=Bounds;target=destination;done=completed;timer.Restart();if(frames==null)frames=new FramePump(this,Animate);frames.Start();}
-    private void Animate(){double t=Island.Smooth(timer.Elapsed.TotalMilliseconds/210);Bounds=new Rectangle(start.X+(int)Math.Round((target.X-start.X)*t),start.Y+(int)Math.Round((target.Y-start.Y)*t),start.Width,start.Height);if(t>=1){var callback=done;done=null;AbortSnap();if(callback!=null)callback();}}
-    private bool InterruptSnap(){if(done==null)return false;AbortSnap();return true;}
-    internal void AbortSnap(){done=null;if(frames!=null){frames.Dispose();frames=null;}}
+    internal void Snap(Rectangle destination,Action completed){
+        AbortSnap();start=Bounds;target=destination;done=completed;
+        if(start==target){var callback=done;done=null;if(callback!=null)callback();return;}
+        motionStarted=Stopwatch.GetTimestamp();motionDuration=DockMotion.Duration(start,target);animating=true;
+        manager.RegisterMotion(this,target);
+    }
+    internal void Animate(long now){
+        if(!animating)return;
+        double elapsed=(now-motionStarted)*1000.0/Stopwatch.Frequency;
+        double t=Island.Smooth(elapsed/motionDuration);
+        Rectangle next=DockMotion.Interpolate(start,target,t);
+        if(next!=Bounds)Bounds=next;
+        if(t>=1){var callback=done;done=null;AbortSnap();if(callback!=null)callback();}
+    }
+    private bool InterruptSnap(){if(!animating)return false;AbortSnap();return true;}
+    internal void AbortSnap(){done=null;if(animating){animating=false;manager.UnregisterMotion(this);}}
     protected override void Dispose(bool disposing){if(disposing)AbortSnap();base.Dispose(disposing);}
 }
