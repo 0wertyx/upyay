@@ -177,6 +177,7 @@ internal class PillWindow : Form {
     readonly object windowMotion=new object();Point resting;bool uiReady,transition,closingMotion,applyingMotion;int visibilityRevision;
     internal PillWindow(string caption,Size size) {
         Text=caption; FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         AutoScaleMode=AutoScaleMode.Dpi; ClientSize=size; BackColor=PillButton.Ink; ForeColor=PillButton.White;
         Font=new Font("Segoe UI",10); DoubleBuffered=true; KeyPreview=true;
         Opacity=.98;uiReady=true;
@@ -216,7 +217,9 @@ internal class PillWindow : Form {
     }
     protected override void Dispose(bool disposing){if(disposing)UiMotion.Cancel(windowMotion);base.Dispose(disposing);}
 
-    protected override void OnResize(EventArgs e){base.OnResize(e);ApplyWindowShape();}
+    protected override void OnResize(EventArgs e){base.OnResize(e);ApplyWindowShape();Invalidate(true);}
+    // Resize invalidates the entire backing surface, not just newly exposed strips.
+    internal void PresentResize(Size size){if(ClientSize==size)return;ClientSize=size;Invalidate(true);if(Visible&&IsHandleCreated)Update();}
     protected void ApplyWindowShape(){
         if(Width<2||Height<2)return;float r=Math.Min(WindowRadius,Height/2f);
         if(Region!=null&&shapeWidth==Width&&shapeHeight==Height&&shapeRadius==r)return;

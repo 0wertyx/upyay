@@ -127,6 +127,10 @@ namespace VioletOS {
                     while((!finished||window.Opacity<.96)&&wait.ElapsedMilliseconds<2500){Application.DoEvents();System.Threading.Thread.Sleep(10);}
                     UiMotion.Cancel(key);
                     if(!finished||frames<2||window.Opacity<.96)return 60;
+                    bool fullRepaint=false;window.Paint+=delegate(object sender,PaintEventArgs paint){if(paint.ClipRectangle.Contains(new Point(130,100)))fullRepaint=true;};
+                    window.PresentResize(new Size(260,240));Application.DoEvents();
+                    if(!fullRepaint||window.ClientSize.Height!=240)return 82;
+                    window.PresentResize(new Size(260,120));Application.DoEvents();
                     window.Dismiss();wait.Restart();
                     while(!window.IsDisposed&&wait.ElapsedMilliseconds<2500){Application.DoEvents();System.Threading.Thread.Sleep(10);}
                     if(!window.IsDisposed)return 61;
