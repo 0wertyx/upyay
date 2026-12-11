@@ -92,6 +92,13 @@ namespace VioletOS {
             var below=SelectionPopup.Position(new Rectangle(1800,20,110,40),new Size(430,160),new Rectangle(0,0,1920,1080));
             if(below.Right!=1920||below.Top!=69)return 38;
             if(new DockItem(DockKind.Translator).Width!=60)return 39;
+            var span=new Rectangle(200,100,150,25);
+            if(!ForegroundSelection.GestureMatches(span,new Point(220,113),new Point(355,115),true))return 40;
+            if(ForegroundSelection.GestureMatches(new Rectangle(0,0,1800,900),new Point(220,113),new Point(355,115),true))return 41;
+            if(ForegroundSelection.GestureMatches(span,new Point(900,600),new Point(940,620),false))return 42;
+            var partial=new SelectedText{Text="bold",Bounds=span};var full=new SelectedText{Text="complete bold selection",Bounds=span};
+            if(ForegroundSelection.Better(partial,full)!=full)return 43;
+            if(TranslationService.NormalizeStyledText("𝐇𝐞𝐥𝐥𝐨 𝑤𝑜𝑟𝑙𝑑")!="Hello world")return 44;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
