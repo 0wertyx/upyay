@@ -26,6 +26,7 @@ internal static class Program
             if (!first) return 0;
             if(args.Length>0&&args[0]=="--restore-native-taskbar")return NativeTaskbarStyle.Recover()?0:1;
             NativeTaskbarStyle.Recover();
+            UpdateFeed.ConfigureNetwork();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new Island());
@@ -210,11 +211,16 @@ internal sealed class Island : Form
         if(updateCheck!=null&&updateCheck.IsCompleted){
             var result=updateCheck.Status==TaskStatus.RanToCompletion?updateCheck.Result:new UpdateCheckResult{Error="Update check failed."};updateCheck=null;
             if(result.Error==null)availableUpdate=result.Offer;
-            if(manualUpdateCheck){manualUpdateCheck=false;if(result.Offer!=null)ShowUpdate();else PillNotice.Show("upyay · Updates",result.Error??"You are on the latest successful build (#"+BuildInfo.RunNumber+").");}
+            if(manualUpdateCheck){manualUpdateCheck=false;if(result.Offer!=null)ShowUpdate();else if(result.Error!=null)ShowUpdateError(result.Error);else PillNotice.Show("upyay · Updates","You are on the latest successful build (#"+BuildInfo.RunNumber+").");}
         }
         if(updateCheck==null&&now>=nextUpdateCheck){nextUpdateCheck=now+3*60*1000;updateCheck=Task.Run(()=>UpdateFeed.Check());}
         if(availableUpdate!=null&&availableUpdate.RunNumber>lastOfferedUpdate&&!fullscreen&&!manuallyHidden&&!OpeningPanel&&popup==null)ShowUpdate();
         if(fullscreen&&updatePanel!=null&&!updatePanel.IsDisposed)updatePanel.Close();
+    }
+    private void ShowUpdateError(string error){
+        var work=Screen.PrimaryScreen.WorkingArea;
+        Rectangle anchor=Visible?new Rectangle(Left,Top,Width,(int)Math.Round(MiniHeight*VisualScaleY)):new Rectangle(work.Left+work.Width/2,work.Top+6,1,1);
+        using(var panel=new UpdateErrorPanel(error,new Point(anchor.Left+anchor.Width/2,anchor.Top))){panel.Attach(anchor,appearance);panel.ShowDialog();}
     }
     private void ShowUpdate(){
         if(availableUpdate==null||shuttingDown||fullscreen)return;

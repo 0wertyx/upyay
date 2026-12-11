@@ -99,7 +99,6 @@ internal static class TranslationService {
         text=NormalizeStyledText(text);
         string source=from.Code=="auto"?Detect(text):from.Code;
         if(source==to.Code)return text;
-        ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
         var translated=new StringBuilder();
         foreach(string raw in Chunks(text)){
             token.ThrowIfCancellationRequested();string part=raw.Trim();

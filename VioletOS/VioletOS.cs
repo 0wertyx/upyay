@@ -158,6 +158,10 @@ namespace VioletOS {
             var rimSurface=NativeTaskbarLayout.RimSurface(new Rectangle(0,1032,1920,48));
             var rimOutline=NativeTaskbarLayout.RimOutline(new Rectangle(420,0,1000,48));
             if(rimSurface!=new Rectangle(-4,1028,1928,56)||rimOutline!=new RectangleF(424.5f,4.5f,999f,47f))return 76;
+            if(!UpdateFeed.DescribeFailure(new System.Net.Http.HttpRequestException("request",new System.Net.WebException("private details",System.Net.WebExceptionStatus.TrustFailure))).Contains("certificate"))return 77;
+            if(!UpdateFeed.DescribeFailure(new System.Net.WebException("private details",System.Net.WebExceptionStatus.NameResolutionFailure)).Contains("DNS"))return 78;
+            if(!UpdateFeed.DescribeFailure(new System.Threading.Tasks.TaskCanceledException()).Contains("timed out"))return 79;
+            if(!UpdateFeed.DescribeFailure(new System.Net.Http.HttpRequestException("GitHub HTTP 403 (access denied or rate limited).")).Contains("403"))return 80;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
