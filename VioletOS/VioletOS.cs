@@ -52,6 +52,14 @@ namespace VioletOS {
             using(var pill=Island.FusionShape(1000,54,326,27)){
                 if(pill.IsVisible(1,1)||pill.IsVisible(999,1)||!pill.IsVisible(1,27)||!pill.IsVisible(999,27)||!pill.IsVisible(500,1))return 19;
             }
+            if(DockAppLayout.Width(2)>=DockAppLayout.Width(6)||DockAppLayout.Slots(8)!=7)return 20;
+            foreach(int count in new[]{1,2,6,9})foreach(float factor in new[]{0.8f,1f,1.25f}){
+                float w=DockAppLayout.Width(count)*factor;
+                for(int slot=0;slot<DockAppLayout.Slots(count);slot++)if(DockAppLayout.Hit(DockAppLayout.Center(slot,count,w),count,w)!=slot)return 21;
+                if(DockAppLayout.Hit(0,count,w)!=-1||DockAppLayout.Hit(w-1,count,w)!=-1)return 22;
+            }
+            GlassGeometry.Split(new Rectangle(100,10,1000,205),326,348,54,0,out header,out extension);
+            if(header.Bottom!=extension.Top||header.IntersectsWith(extension))return 23;
             return 0;
         }
         [STAThread] static int Main(string[] args) {

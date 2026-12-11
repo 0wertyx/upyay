@@ -7,6 +7,21 @@ using System.Windows.Forms;
 
 // Native Acrylic is confined to our own rectangular background windows.
 // All interactive foreground pixels are composited independently in premultiplied ARGB.
+internal static class WindowOrder {
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd,uint command);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+    [StructLayout(LayoutKind.Sequential)] struct R {public int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out R rect);
+    internal static bool External(IntPtr hwnd){uint pid;return hwnd!=IntPtr.Zero&&GetWindowThreadProcessId(hwnd,out pid)!=0&&pid!=GetCurrentProcessId();}
+    internal static bool Raise(Form form,IntPtr foreground){
+        if(!form.Visible||!form.TopMost||!form.IsHandleCreated)return false;
+        // Don't disturb other topmost panels unless the foreground actually sits above ours.
+        if(foreground!=IntPtr.Zero){R r;if(GetWindowRect(foreground,out r)&&!form.Bounds.IntersectsWith(Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom)))return false;int limit=1024;for(IntPtr w=foreground;w!=IntPtr.Zero&&limit-->0;w=GetWindow(w,3))if(w==form.Handle)return false;}
+        return SetWindowPos(form.Handle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010|0x0200);
+    }
+}
 internal static class GlassEffect {
     [StructLayout(LayoutKind.Sequential)] struct Margins { public int Left,Right,Top,Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct NativeRect { public int Left,Top,Right,Bottom; }
@@ -54,8 +69,8 @@ internal sealed class PillComposition:IDisposable {
     static object compositor;
     static Type compositorType,visualType,geometryType,spriteType;
     ITarget target;
-    object sprite,geometry,clip,brush;
-    int width,height;float radius;
+    object sprite,geometry,clip,brush,root,bodySprite,bodyClip;
+    Rectangle previousTop,previousBody;float radius;
     static Type WinType(string name){return Type.GetType("Windows.UI.Composition."+name+", Windows, ContentType=WindowsRuntime",true);}
     static object Invoke(Type type,object instance,string method,params object[] args){
         foreach(var m in type.GetMethods()){if(m.Name==method&&m.GetParameters().Length==args.Length)return m.Invoke(instance,args);}
@@ -88,22 +103,44 @@ internal sealed class PillComposition:IDisposable {
             p.geometry=Invoke(compositorType,compositor,"CreateRoundedRectangleGeometry");
             p.clip=Invoke(compositorType,compositor,"CreateGeometricClip",p.geometry);
             Set(spriteType,p.sprite,"Brush",p.brush);Set(visualType,p.sprite,"Clip",p.clip);
-            p.target.Root=p.sprite;
+            p.root=Invoke(compositorType,compositor,"CreateContainerVisual");
+            var children=WinType("ContainerVisual").GetProperty("Children").GetValue(p.root,null);
+            Invoke(WinType("VisualCollection"),children,"InsertAtTop",p.sprite);
+            p.target.Root=p.root;
             return p;
         }catch{p.Dispose();return null;}
     }
-    internal bool Resize(int w,int h,float r){
-        if(w==width&&h==height&&r==radius)return true;
+    internal bool Resize(Rectangle top,Rectangle body,float r){
+        if(top==previousTop&&body==previousBody&&r==radius)return true;
         try{
-            r=Math.Min(r,Math.Min(w,h)/2f);
-            SetVector(visualType,sprite,"Size",w,h);
-            SetVector(geometryType,geometry,"Size",w,h);
-            SetVector(geometryType,geometry,"CornerRadius",r,r);
-            width=w;height=h;radius=r;return true;
+            float topRadius=Math.Min(r,Math.Min(top.Width,top.Height)/2f);
+            SetVector(visualType,sprite,"Size",top.Width,top.Height);
+            SetVector(geometryType,geometry,"Size",top.Width,top.Height);
+            SetVector(geometryType,geometry,"CornerRadius",topRadius,topRadius);
+            var extent=body.IsEmpty?top:Rectangle.Union(top,body);
+            SetVector(visualType,root,"Size",extent.Width,extent.Height);
+            if(!body.IsEmpty){
+                if(bodySprite==null){
+                    bodySprite=Invoke(compositorType,compositor,"CreateSpriteVisual");
+                    bodyClip=Invoke(compositorType,compositor,"CreateRectangleClip");
+                    Set(spriteType,bodySprite,"Brush",brush);Set(visualType,bodySprite,"Clip",bodyClip);
+                    var children=WinType("ContainerVisual").GetProperty("Children").GetValue(root,null);
+                    Invoke(WinType("VisualCollection"),children,"InsertAtBottom",bodySprite);
+                }
+                var offset=visualType.GetProperty("Offset");
+                offset.SetValue(bodySprite,Activator.CreateInstance(offset.PropertyType,new object[]{(float)(body.X-top.X),(float)(body.Y-top.Y),0f}),null);
+                SetVector(visualType,bodySprite,"Size",body.Width,body.Height);
+                var rectType=WinType("RectangleClip");
+                float br=Math.Min(r,Math.Min(body.Width/2f,body.Height));
+                SetVector(rectType,bodyClip,"BottomLeftRadius",br,br);
+                SetVector(rectType,bodyClip,"BottomRightRadius",br,br);
+                Set(visualType,bodySprite,"IsVisible",true);
+            }else if(bodySprite!=null)Set(visualType,bodySprite,"IsVisible",false);
+            previousTop=top;previousBody=body;radius=r;return true;
         }catch{return false;}
     }
     private static void Close(object obj){try{var d=obj as IDisposable;if(d!=null)d.Dispose();}catch{}}
-    public void Dispose(){try{if(target!=null)target.Root=null;}catch{}Close(clip);Close(geometry);Close(brush);Close(sprite);target=null;clip=geometry=brush=sprite=null;}
+    public void Dispose(){try{if(target!=null)target.Root=null;}catch{}Close(bodyClip);Close(bodySprite);Close(clip);Close(geometry);Close(brush);Close(sprite);Close(root);target=null;clip=geometry=brush=sprite=root=bodyClip=bodySprite=null;}
 }
 internal sealed class GlassBackdrop:Form {
     readonly bool system;
@@ -114,7 +151,7 @@ internal sealed class GlassBackdrop:Form {
         BackColor=Color.Black;AutoScaleMode=AutoScaleMode.None;TopMost=true;
     }
     internal bool Prepare(){if(system)return GlassEffect.TryBackdrop(Handle);composition=PillComposition.TryCreate(Handle);return composition!=null;}
-    internal bool Shape(Size size,float radius){return system||(composition!=null&&composition.Resize(size.Width,size.Height,radius));}
+    internal bool Shape(Rectangle top,Rectangle body,float radius){return system||(composition!=null&&composition.Resize(top,body,radius));}
     protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.ExStyle|=0x08000000|0x80|0x20;if(system)cp.Style|=0x00040000;else cp.ExStyle|=0x00200000;return cp;}}
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override void OnPaintBackground(PaintEventArgs e){if(system)GlassEffect.Clear(e.Graphics,ClientRectangle);}
@@ -190,8 +227,17 @@ internal sealed class GlassLayer:IDisposable {
     internal void Sync(Rectangle top,Rectangle extension,float radius){
         if(!Active||!Native||!owner.Visible){HideBackdrops();return;}
         if(header==null)return;
-        if(!extension.IsEmpty&&body==null){body=new GlassBackdrop(systemAcrylic);if(!body.Prepare()){body.Dispose();body=null;Native=false;HideBackdrops();return;}}
-        if(!header.Shape(top.Size,radius)||(!extension.IsEmpty&&!body.Shape(extension.Size,radius))){Native=false;HideBackdrops();return;}
+        if(systemAcrylic&&!extension.IsEmpty&&body==null){body=new GlassBackdrop(systemAcrylic);if(!body.Prepare()){body.Dispose();body=null;Native=false;HideBackdrops();return;}}
+        if(!systemAcrylic){
+            if(!header.Shape(top,extension,radius)){Native=false;HideBackdrops();return;}
+            // One host backdrop window, two disjoint clips: no overlapping glass surfaces.
+            Rectangle all=extension.IsEmpty?top:Rectangle.Union(top,extension);
+            if(header.TopMost!=owner.TopMost)header.TopMost=owner.TopMost;
+            if(!header.Visible){header.Bounds=all;header.Show();}
+            SetWindowPos(header.Handle,owner.Handle,all.X,all.Y,all.Width,all.Height,0x10|0x40);
+            return;
+        }
+        if(!header.Shape(top,Rectangle.Empty,radius)||(!extension.IsEmpty&&!body.Shape(extension,Rectangle.Empty,radius))){Native=false;HideBackdrops();return;}
         if(header.TopMost!=owner.TopMost)header.TopMost=owner.TopMost;
         if(!header.Visible){header.Bounds=top;header.Show();}
         SetWindowPos(header.Handle,owner.Handle,top.X,top.Y,top.Width,top.Height,0x10|0x40);

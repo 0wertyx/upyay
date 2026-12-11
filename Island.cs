@@ -68,6 +68,9 @@ internal sealed class Island : Form
     private bool expanded, manuallyHidden, edgeHide = true, fullscreenHide = true, fullscreen;
     private double reveal = 1, growth;
     private long lastFrame, lastSample, lastFullscreenCheck, hoverUntil = 2000;
+    private IntPtr lastExternalForeground;
+    internal bool DockPointerHeld{get{return pressedModule!=null;}}
+    internal IntPtr ActiveAppWindow{get{return lastExternalForeground;}}
     private ulong prevIdle, prevTotal;
     private double cpu, ramUsed, ramTotal;
     private int battery = -1;
@@ -140,9 +143,9 @@ internal sealed class Island : Form
                 if(moduleDragging)modules.Move(pressedModule,now,moduleGrab);
                 return;
             }
-            SetHovered(HitAction(e.Location)); if(!frames.Running) TickFrame();
+            modules.HoverAttached(new PointF(e.X/scale,e.Y/scale)); SetHovered(HitAction(e.Location)); if(!frames.Running) TickFrame();
         };
-        MouseLeave += delegate { SetHovered(-1); if(!frames.Running) TickFrame(); };
+        MouseLeave += delegate { modules.ClearHover(null); SetHovered(-1); if(!frames.Running) TickFrame(); };
         MouseCaptureChanged+=delegate{if(pressedModule!=null&&!Capture){var item=pressedModule;pressedModule=null;if(moduleDragging)modules.CancelDrag(item);moduleDragging=false;}};
         MouseUp += delegate(object s, MouseEventArgs e) {
             if(e.Button==MouseButtons.Left && pressedModule!=null){
@@ -187,7 +190,7 @@ internal sealed class Island : Form
             edgeHide = !edgeHide; appearance.AutoHide=edgeHide; if(!appearance.Save()) PillNotice.Show("Settings","Could not save your panel preferences."); manuallyHidden = false;
             hoverUntil = clock.ElapsedMilliseconds + 800;
         });
-        popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; });
+        popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; modules.ApplyTopMost(TopMost); SyncGlass(); });
         popup.Add("Workspace", false, ShowWorkspace);
         popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; if(!fullscreenHide)modules.SetFullscreen(false); });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
@@ -245,14 +248,14 @@ internal sealed class Island : Form
     protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
     private void SyncGlass(){
         if(glass==null||!glass.Active)return;
-        Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*scale),(int)Math.Round(LogicalWidth*scale),(int)Math.Round(MiniHeight*scale),(int)Math.Round(10*scale),out header,out body);
+        Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*scale),(int)Math.Round(LogicalWidth*scale),(int)Math.Round(MiniHeight*scale),appearance.NativeAcrylic?(int)Math.Round(10*scale):0,out header,out body);
         glass.Sync(header,body,PanelRadius*scale);
     }
     private void RenderGlass(){if(glass==null||!glass.Active)return;SyncGlass();glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);});}
     protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
     protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncGlass();}
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
-    protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(Visible)WindowOrder.Raise(this,IntPtr.Zero);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void WndProc(ref Message m){
         if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
         base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyGlass();}
@@ -325,7 +328,16 @@ internal sealed class Island : Form
         double dt = Math.Max(1,Math.Min(100,now-lastFrame));
         lastFrame = now;
         if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
-        if(now-lastFullscreenCheck>=150) { bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous)modules.SetFullscreen(fullscreen);lastFullscreenCheck=now; }
+        if(now-lastFullscreenCheck>=150) {
+            bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous)modules.SetFullscreen(fullscreen);
+            IntPtr fg=GetForegroundWindow();
+            if(WindowOrder.External(fg)){
+                bool changed=fg!=lastExternalForeground;lastExternalForeground=fg;
+                if(!fullscreen){if(WindowOrder.Raise(this,fg))SyncGlass();modules.EnsureOrder(fg);}
+                if(changed){modules.ForegroundChanged();if(Visible)Invalidate();}
+            }
+            lastFullscreenCheck=now;
+        }
         Rectangle screen = Screen.PrimaryScreen.Bounds;
         Point p = System.Windows.Forms.Cursor.Position;
         int half = (int)(CompositeWidth*scale/2);
