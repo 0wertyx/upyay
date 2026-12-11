@@ -84,7 +84,19 @@ internal static class TranslationService {
         }
         return chunks;
     }
+    internal static string NormalizeStyledText(string text){
+        var b=new StringBuilder(text.Length);
+        for(int i=0;i<text.Length;i++){
+            int length=Char.IsHighSurrogate(text[i])&&i+1<text.Length&&Char.IsLowSurrogate(text[i+1])?2:1;
+            int code=length==2?Char.ConvertToUtf32(text,i):text[i];
+            string value=text.Substring(i,length);
+            // Compatibility mathematical bold/italic Latin and Greek letters, not ordinary punctuation.
+            b.Append(code>=0x1d400&&code<=0x1d7ff?value.Normalize(NormalizationForm.FormKC):value);i+=length-1;
+        }
+        return b.ToString();
+    }
     internal static async Task<string> Online(string text,TranslationLanguage from,TranslationLanguage to,CancellationToken token){
+        text=NormalizeStyledText(text);
         string source=from.Code=="auto"?Detect(text):from.Code;
         if(source==to.Code)return text;
         ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
@@ -116,48 +128,94 @@ internal static class ForegroundSelection {
     internal static bool External(IntPtr hwnd){uint pid;return hwnd!=IntPtr.Zero&&GetWindowThreadProcessId(hwnd,out pid)!=0&&pid!=GetCurrentProcessId();}
     static IntPtr Root(IntPtr hwnd){if(hwnd==IntPtr.Zero)return hwnd;IntPtr root=GetAncestor(hwnd,2);return root==IntPtr.Zero?hwnd:root;}
     internal static bool AtForeground(IntPtr hwnd,Point point){return External(hwnd)&&Root(WindowFromPoint(point))==Root(hwnd);}
-    // Only the foreground window, only the text provider's selected ranges, never a document dump.
-    static SelectedText ReadElement(AutomationElement element,IntPtr hwnd,Point end){
-        var chain=new List<AutomationElement>();bool belongs=false;
-        for(int n=0;element!=null&&n<20;n++){
-            if(element.Current.IsPassword)return null;
-            int native=element.Current.NativeWindowHandle;
-            if(native!=0&&Root(new IntPtr(native))==Root(hwnd))belongs=true;
-            chain.Add(element);element=TreeWalker.RawViewWalker.GetParent(element);
-        }
-        if(!belongs)return null;
-        foreach(var current in chain){
-            object raw;if(!current.TryGetCurrentPattern(TextPattern.Pattern,out raw))continue;
-            var pattern=(TextPattern)raw;var ranges=pattern.GetSelection();if(ranges==null)continue;
-            var text=new StringBuilder();Rectangle union=Rectangle.Empty;bool tooLong=false;
-            foreach(var range in ranges){
-                string part=range.GetText(Limit+1);if(String.IsNullOrWhiteSpace(part))continue;
-                if(part.Length>Limit||text.Length+part.Length>Limit){tooLong=true;}
-                else{if(text.Length>0)text.AppendLine();text.Append(part);}
-                foreach(var rect in range.GetBoundingRectangles()){
-                    if(rect.IsEmpty||Double.IsNaN(rect.X)||Double.IsNaN(rect.Y)||Double.IsInfinity(rect.X)||Double.IsInfinity(rect.Y)||rect.Width<=0||rect.Height<=0)continue;
-                    var r=Rectangle.FromLTRB((int)Math.Floor(rect.Left),(int)Math.Floor(rect.Top),(int)Math.Ceiling(rect.Right),(int)Math.Ceiling(rect.Bottom));
-                    union=union.IsEmpty?r:Rectangle.Union(union,r);
-                }
-            }
-            if(union.IsEmpty||(!tooLong&&text.Length==0))continue;
-            var near=union;near.Inflate(90,65);if(!near.Contains(end))continue; // do not send an old, unrelated selection
-            return new SelectedText{Text=text.ToString().Trim(),Bounds=union,TooLong=tooLong};
-        }
-        return null;
+    // Only ranges explicitly selected in the foreground app are eligible.
+    internal static bool GestureMatches(Rectangle rect,Point start,Point end,bool fallback){
+        if(rect.IsEmpty)return false;
+        var near=rect;near.Inflate(fallback?30:90,fallback?26:65);
+        if(fallback)return near.Contains(start)&&near.Contains(end)&&rect.Height<=260&&rect.Width<=1800;
+        var gesture=Rectangle.FromLTRB(Math.Min(start.X,end.X),Math.Min(start.Y,end.Y),Math.Max(start.X,end.X)+1,Math.Max(start.Y,end.Y)+1);
+        return (near.Contains(start)||near.Contains(end))&&near.IntersectsWith(gesture);
+    }
+    internal static SelectedText Better(SelectedText a,SelectedText b){
+        if(a==null)return b;if(b==null)return a;
+        if(a.TooLong!=b.TooLong)return a.TooLong?a:b;
+        if(a.Text.Length!=b.Text.Length)return a.Text.Length>b.Text.Length?a:b;
+        return a;
+    }
+    static Rectangle Rect(System.Windows.Rect rect){
+        if(rect.IsEmpty||Double.IsNaN(rect.X)||Double.IsNaN(rect.Y)||Double.IsInfinity(rect.X)||Double.IsInfinity(rect.Y)||rect.Width<=0||rect.Height<=0||Double.IsInfinity(rect.Width)||Double.IsInfinity(rect.Height))return Rectangle.Empty;
+        return Rectangle.FromLTRB((int)Math.Floor(rect.Left),(int)Math.Floor(rect.Top),(int)Math.Ceiling(rect.Right),(int)Math.Ceiling(rect.Bottom));
     }
     static bool PasswordChain(AutomationElement element){
-        for(int n=0;element!=null&&n<20;n++){if(element.Current.IsPassword)return true;element=TreeWalker.RawViewWalker.GetParent(element);}
+        for(int n=0;element!=null&&n<32;n++){if(element.Current.IsPassword)return true;element=TreeWalker.RawViewWalker.GetParent(element);}
         return false;
     }
-    internal static SelectedText Read(IntPtr hwnd,Point point){
-        if(!AtForeground(hwnd,point)||GetForegroundWindow()!=hwnd)return null;
+    static SelectedText ReadProvider(AutomationElement current,Point start,Point end){
         try{
-            var at=AutomationElement.FromPoint(new System.Windows.Point(point.X,point.Y));
-            var focus=AutomationElement.FocusedElement;
+            object raw;if(!current.TryGetCurrentPattern(TextPattern.Pattern,out raw))return null;
+            var ranges=((TextPattern)raw).GetSelection();if(ranges==null)return null;
+            var text=new StringBuilder();Rectangle union=Rectangle.Empty;bool tooLong=false,fallback=false;
+            foreach(var range in ranges){
+                string part=range.GetText(Limit+1);if(String.IsNullOrWhiteSpace(part))continue;
+                Rectangle bounds=Rectangle.Empty;
+                try{foreach(var rawRect in range.GetBoundingRectangles()){var r=Rect(rawRect);if(!r.IsEmpty)bounds=bounds.IsEmpty?r:Rectangle.Union(bounds,r);}}
+                catch(InvalidOperationException){}catch(COMException){}
+                // Inline formatting providers can omit line rectangles; use only the selected range's narrow enclosing element.
+                if(bounds.IsEmpty){
+                    try{
+                        var enclosing=range.GetEnclosingElement();
+                        if(enclosing!=null&&!enclosing.Current.IsOffscreen&&!PasswordChain(enclosing)){
+                            var candidate=Rect(enclosing.Current.BoundingRectangle);
+                            if(GestureMatches(candidate,start,end,true)){bounds=candidate;fallback=true;}
+                        }
+                    }catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
+                }
+                if(bounds.IsEmpty)continue;
+                if(part.Length>Limit||text.Length+part.Length+(text.Length>0?2:0)>Limit)tooLong=true;
+                else{if(text.Length>0)text.AppendLine();text.Append(part);}
+                union=union.IsEmpty?bounds:Rectangle.Union(union,bounds);
+            }
+            if((!tooLong&&text.Length==0)||!GestureMatches(union,start,end,fallback))return null;
+            return new SelectedText{Text=text.ToString().Trim(),Bounds=union,TooLong=tooLong};
+        }catch(ElementNotAvailableException){return null;}catch(InvalidOperationException){return null;}catch(COMException){return null;}catch(UnauthorizedAccessException){return null;}
+    }
+    static SelectedText ReadElement(AutomationElement element,IntPtr hwnd,Point start,Point end,HashSet<AutomationElement> visited){
+        try{
+            var chain=new List<AutomationElement>();bool belongs=false;
+            for(int n=0;element!=null&&n<32;n++){
+                if(element.Current.IsPassword)return null;
+                int native=element.Current.NativeWindowHandle;
+                if(native!=0&&Root(new IntPtr(native))==Root(hwnd))belongs=true;
+                chain.Add(element);element=TreeWalker.RawViewWalker.GetParent(element);
+            }
+            if(!belongs)return null;
+            SelectedText best=null;
+            // Do not stop at an inline bold/link provider if a parent has the complete selection.
+            foreach(var current in chain)if(visited.Add(current))best=Better(best,ReadProvider(current,start,end));
+            return best;
+        }catch(ElementNotAvailableException){return null;}catch(InvalidOperationException){return null;}catch(COMException){return null;}catch(UnauthorizedAccessException){return null;}
+    }
+    internal static SelectedText Read(IntPtr hwnd,Point start,Point end){
+        if(!AtForeground(hwnd,end)||GetForegroundWindow()!=hwnd)return null;
+        try{
+            AutomationElement focus=null,at=null;
+            try{focus=AutomationElement.FocusedElement;}catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
+            try{at=AutomationElement.FromPoint(new System.Windows.Point(end.X,end.Y));}catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
             if(PasswordChain(at)||PasswordChain(focus))return null;
-            var selected=ReadElement(at,hwnd,point);if(selected!=null)return selected;
-            return focus==null?null:ReadElement(focus,hwnd,point);
+            var candidates=new List<AutomationElement>{at,focus};
+            Point middle=new Point(start.X+(end.X-start.X)/2,start.Y+(end.Y-start.Y)/2);
+            foreach(var p in new[]{start,middle}){
+                if(p==end||!AtForeground(hwnd,p))continue;
+                try{
+                    var e=AutomationElement.FromPoint(new System.Windows.Point(p.X,p.Y));
+                    if(PasswordChain(e))return null;
+                    candidates.Add(e);
+                }catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
+            }
+            try{candidates.Add(AutomationElement.FromHandle(hwnd));}catch(InvalidOperationException){}catch(COMException){}
+            SelectedText best=null;var visited=new HashSet<AutomationElement>();
+            foreach(var candidate in candidates)if(candidate!=null)best=Better(best,ReadElement(candidate,hwnd,start,end,visited));
+            return GetForegroundWindow()==hwnd?best:null;
         }catch(ElementNotAvailableException){return null;}catch(InvalidOperationException){return null;}catch(COMException){return null;}catch(UnauthorizedAccessException){return null;}
     }
 }
@@ -203,11 +261,11 @@ internal sealed class SelectionBadge : PillWindow {
 }
 internal sealed class LiveSelectController:IDisposable {
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
-    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=55};
+    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=32};
     SelectionBadge badge;SelectionPopup popup;
     TranslationLanguage from,to;
     CancellationTokenSource request;
-    bool down,reading,disposed;Point start,lastRelease,pendingPoint;
+    bool down,reading,disposed;Point start,lastRelease,pendingPoint,pendingStart;
     IntPtr pendingWindow;int pendingRevision;
     long lastReleaseAt;int generation;string lastText,lastResult,lastPair;
     internal bool Enabled{get;private set;}
@@ -235,29 +293,32 @@ internal sealed class LiveSelectController:IDisposable {
         if(held&&!down){down=true;start=point;return;}
         if(held||!down)return;
         down=false;long now=DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond;
-        bool drag=Math.Abs(point.X-start.X)>5||Math.Abs(point.Y-start.Y)>5;
-        bool doubleClick=now-lastReleaseAt<520&&Math.Abs(point.X-lastRelease.X)<8&&Math.Abs(point.Y-lastRelease.Y)<8;
+        bool drag=Math.Abs(point.X-start.X)>2||Math.Abs(point.Y-start.Y)>2;
+        bool doubleClick=now-lastReleaseAt<=SystemInformation.DoubleClickTime&&Math.Abs(point.X-lastRelease.X)<=Math.Max(8,SystemInformation.DoubleClickSize.Width)&&Math.Abs(point.Y-lastRelease.Y)<=Math.Max(8,SystemInformation.DoubleClickSize.Height);
         lastReleaseAt=now;lastRelease=point;
         var fg=ForegroundSelection.GetForegroundWindow();
         if(!ForegroundSelection.AtForeground(fg,point))return;
         if(popup!=null)popup.Hide();
         generation++;pendingWindow=IntPtr.Zero;if(request!=null)request.Cancel();
         if(!drag&&!doubleClick)return;
-        if(!reading)Read(fg,point,generation);
-        else{pendingWindow=fg;pendingPoint=point;pendingRevision=generation;}
+        if(!reading)Read(fg,start,point,generation);
+        else{pendingWindow=fg;pendingStart=start;pendingPoint=point;pendingRevision=generation;}
     }
-    async void Read(IntPtr fg,Point point,int revision){
+    async void Read(IntPtr fg,Point origin,Point point,int revision){
         reading=true;SelectedText selected=null;
         try{
-            await Task.Delay(130);
-            if(Enabled&&revision==generation&&ForegroundSelection.GetForegroundWindow()==fg)
-                selected=await Task.Run(()=>ForegroundSelection.Read(fg,point));
+            foreach(int delay in new[]{95,180}){
+                await Task.Delay(delay);
+                if(!Enabled||revision!=generation||ForegroundSelection.GetForegroundWindow()!=fg)break;
+                selected=await Task.Run(()=>ForegroundSelection.Read(fg,origin,point));
+                if(selected!=null)break;
+            }
         }catch(Exception){}
         finally{
             reading=false;
             if(Enabled&&pendingWindow!=IntPtr.Zero){
-                IntPtr next=pendingWindow;Point p=pendingPoint;int v=pendingRevision;pendingWindow=IntPtr.Zero;
-                if(v==generation)Read(next,p,v);
+                IntPtr next=pendingWindow;Point p=pendingPoint,o=pendingStart;int v=pendingRevision;pendingWindow=IntPtr.Zero;
+                if(v==generation)Read(next,o,p,v);
             }
         }
         if(!Enabled||revision!=generation||ForegroundSelection.GetForegroundWindow()!=fg||selected==null)return;
