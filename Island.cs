@@ -244,7 +244,7 @@ internal sealed class Island : Form
         return new Rectangle(CompositeLeft(screen,total,left)+(int)Math.Round(x*scale),screen.Top+(int)Math.Round(8*scale),(int)Math.Round(item.Width*scale),(int)Math.Round(MiniHeight*scale));
     }
     internal void RevealForDock(){manuallyHidden=false;hoverUntil=clock.ElapsedMilliseconds+1600;if(!frames.Running)TickFrame();}
-    internal void DockChanged(){
+    internal void RelayoutDock(){
         Region previous=Region;Region=null;if(previous!=null)previous.Dispose();LayoutFrame();Invalidate();
     }
     internal static double Smooth(double t)
