@@ -55,7 +55,7 @@ internal sealed class Island : Form
     private readonly Font small = new Font("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly Font tiny = new Font("Segoe UI", 10, FontStyle.Bold, GraphicsUnit.Pixel);
     private static readonly Color White = Color.FromArgb(245,245,245);
-    private static readonly Color Muted = Color.FromArgb(156,156,156);
+    private static readonly Color Muted = Color.FromArgb(207,207,212);
     private static readonly Color Accent = Color.FromArgb(232,232,232);
     private readonly float scale;
     private const int LogicalWidth = 348, MiniHeight = 54, ExpandedHeight = 205;
@@ -240,7 +240,7 @@ internal sealed class Island : Form
     }
     private void ApplyGlass(){
         if(applyingGlass)return;glassReady=true;applyingGlass=true;
-        try{if(glass==null)glass=new GlassLayer(this);glass.Configure(appearance.Glass,appearance.Opacity,appearance.NativeAcrylic);}
+        try{if(glass==null)glass=new GlassLayer(this,UpdateShape);glass.Configure(appearance.Glass,appearance.Opacity,appearance.NativeAcrylic);}
         finally{applyingGlass=false;}
         Invalidate();
     }
@@ -384,13 +384,19 @@ internal sealed class Island : Form
         Rectangle next=new Rectangle(CompositeLeft(screen,CompositeWidth,CoreOffset),y,w,h);
         bool resized=Width!=w || Height!=h;
         if(Bounds!=next) Bounds=next;
-        if(resized || Region==null) {
-            using(var path=FusionShape(CompositeWidth,h/scale,CoreOffset,PanelRadius))
-            using(var matrix=new Matrix()){
-                matrix.Scale(scale,scale);path.Transform(matrix);
-                Region previous=Region; Region=new Region(path); if(previous!=null) previous.Dispose();
-            }
+        if(resized || (glass!=null&&glass.Active?Region!=null:Region==null))UpdateShape();
+    }
+    private void UpdateShape(){
+        if(scale<=0||Width<3||Height<3)return;
+        Region previous=Region;
+        // A layered window already uses pixel alpha for visual shape and mouse hit testing.
+        // SetWindowRgn is a binary mask and discards the smooth edge pixels.
+        if(glass!=null&&glass.Active){if(previous!=null){Region=null;previous.Dispose();}return;}
+        using(var path=FusionShape(CompositeWidth,Height/scale,CoreOffset,PanelRadius))
+        using(var matrix=new Matrix()){
+            matrix.Scale(scale,scale);path.Transform(matrix);Region=new Region(path);
         }
+        if(previous!=null)previous.Dispose();
     }
     private void ReadStats()
     {
@@ -473,7 +479,7 @@ internal sealed class Island : Form
         using(var p=Round(r,radius)) using(var b=new SolidBrush(c)) g.FillPath(b,p);
     }
     private void Divider(Graphics g,int x) {
-        using(var p=new Pen(Color.FromArgb(48,48,48))) g.DrawLine(p,x,17,x,37);
+        using(var p=new Pen(Color.FromArgb(65,255,255,255))) g.DrawLine(p,x,17,x,37);
     }
     private void Meter(Graphics g,string label,string value,double fraction,int x,int y) {
         TextAt(g,label,tiny,Muted,x,y); TextAt(g,value,main,White,x,y+17);
@@ -481,66 +487,11 @@ internal sealed class Island : Form
         float fill=(float)(135*Math.Max(0,Math.Min(1,fraction)));
         if(fill>=5) FillRound(g,new RectangleF(x,y+43,fill,5),2.5f,Accent);
     }
-    private void Moon(Graphics g,float x,float y)
-    {
-        using(var p=new GraphicsPath()) using(var pen=new Pen(Accent,1.7f)) {
-            pen.LineJoin=LineJoin.Round;
-            p.AddBezier(x+12,y+1,x+4,y+1,x+0,y+7,x+2,y+14);
-            p.AddBezier(x+2,y+14,x+4,y+21,x+13,y+24,x+19,y+18);
-            p.AddBezier(x+19,y+18,x+21,y+16,x+22,y+14,x+22,y+11);
-            p.AddBezier(x+22,y+11,x+16,y+15,x+10,y+11,x+10,y+6);
-            p.AddBezier(x+10,y+6,x+10,y+4,x+11,y+2,x+12,y+1);
-            p.CloseFigure(); g.DrawPath(pen,p);
-        }
-    }
-    private void MemoryIcon(Graphics g,float x,float y)
-    {
-        using(var pen=new Pen(Muted,1.2f)) {
-            g.DrawRectangle(pen,x,y,15,10);
-            g.DrawLine(pen,x+3,y+3,x+3,y+7);
-            g.DrawLine(pen,x+7,y+3,x+7,y+7);
-            g.DrawLine(pen,x+11,y+3,x+11,y+7);
-            for(int n=0;n<4;n++) g.DrawLine(pen,x+2+n*3,y+10,x+2+n*3,y+12);
-        }
-    }
-    private void BatteryIcon(Graphics g,float x,float y)
-    {
-        using(var pen=new Pen(Muted,1.2f)) {
-            using(var p=Round(new RectangleF(x,y,17,10),2)) g.DrawPath(pen,p);
-            g.DrawLine(pen,x+19,y+3,x+19,y+7);
-            if(battery>=0) {
-                float fill=13*battery/100f;
-                using(var b=new SolidBrush(plugged?White:Muted)) g.FillRectangle(b,x+2,y+2,fill,6);
-            }
-        }
-    }
     private void DrawAction(Graphics g,int index)
     {
         RectangleF r=ActionRect(index);
-        int shade=22+(int)(buttonGlow[index]*32);
-        FillRound(g,r,r.Height/2,Color.FromArgb(shade,shade,shade));
-        using(var pen=new Pen(White,1.6f)) {
-            pen.StartCap=LineCap.Round; pen.EndCap=LineCap.Round; pen.LineJoin=LineJoin.Round;
-            float x=r.X+r.Width/2, y=r.Y+r.Height/2;
-            if(index<=2) {
-                g.DrawLines(pen,new PointF[]{new PointF(x-10,y-3),new PointF(x-6,y-3),new PointF(x-1,y-7),new PointF(x-1,y+7),new PointF(x-6,y+3),new PointF(x-10,y+3),new PointF(x-10,y-3)});
-                if(index!=1) g.DrawLine(pen,x+3,y,x+10,y);
-                if(index==2) g.DrawLine(pen,x+6.5f,y-3.5f,x+6.5f,y+3.5f);
-                if(index==1) {
-                    g.DrawLine(pen,x+3,y-4,x+10,y+4);
-                    g.DrawLine(pen,x+10,y-4,x+3,y+4);
-                }
-            } else if(index==4) {
-                // Combined play/pause symbol (application state is not assumed).
-                g.DrawPolygon(pen,new PointF[]{new PointF(x-8,y-6),new PointF(x-8,y+6),new PointF(x,y)});
-                g.DrawLine(pen,x+4,y-6,x+4,y+6);
-                g.DrawLine(pen,x+8,y-6,x+8,y+6);
-            } else {
-                float d=index==3?-1:1;
-                g.DrawPolygon(pen,new PointF[]{new PointF(x-5*d,y-6),new PointF(x-5*d,y+6),new PointF(x+4*d,y)});
-                g.DrawLine(pen,x+7*d,y-6,x+7*d,y+6);
-            }
-        }
+        FillRound(g,r,r.Height/2,Color.FromArgb(32+(int)(buttonGlow[index]*48),255,255,255));
+        SystemGlyph.Media(g,index,r.X+r.Width/2,r.Y+r.Height/2,21,White);
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -550,30 +501,30 @@ internal sealed class Island : Form
     private void PaintIsland(Graphics g,bool layered,bool native){
         g.ScaleTransform(scale,scale);
         g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         float h=Height/scale;
         using(var p=FusionShape(CompositeWidth,h,CoreOffset,PanelRadius)){
-            if(layered&&native){int tint=appearance.NativeAcrylic?2:115;using(var hit=new SolidBrush(Color.FromArgb(tint,appearance.Background)))g.FillPath(hit,p);}
-            else {int alpha=layered?Math.Min(224,appearance.Opacity*255/100):255;using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),Color.FromArgb(alpha,appearance.Background),Color.FromArgb(alpha,ControlPaint.Dark(appearance.Background,0.2f)),35f))g.FillPath(b,p);}
-            using(var pen=new Pen(layered?GlassEffect.Rim(appearance.Border):appearance.Border,1))g.DrawPath(pen,p);
+            if(layered&&!appearance.NativeAcrylic)GlassSurface.Paint(g,p,new RectangleF(0,0,CompositeWidth,h),appearance.Background,appearance.Border,appearance.Opacity,native);
+            else{
+                if(layered&&native){using(var hit=new SolidBrush(Color.FromArgb(2,appearance.Background)))g.FillPath(hit,p);}
+                else {int alpha=layered?Math.Min(224,appearance.Opacity*255/100):255;using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),Color.FromArgb(alpha,appearance.Background),Color.FromArgb(alpha,ControlPaint.Dark(appearance.Background,0.2f)),35f))g.FillPath(b,p);}
+                using(var pen=new Pen(layered?GlassEffect.Rim(appearance.Border):appearance.Border,1))g.DrawPath(pen,p);
+            }
         }
         modules.DrawAttached(g);
         g.TranslateTransform(CoreOffset,0);
-        Moon(g,15,16);
+        SystemGlyph.Draw(g,SystemGlyph.Moon,26,27,22,22,White);
         Divider(g,49);
         TextAt(g,DateTime.Now.ToString("HH:mm"),main,White,61,10);
         TextAt(g,DateTime.Now.ToString("dd MMM",CultureInfo.InvariantCulture),small,Muted,61,30);
         Divider(g,134);
-        MemoryIcon(g,146,20);
-        TextAt(g,ramUsed.ToString("0.0",CultureInfo.InvariantCulture)+" GB",main,White,166,16);
+        TextAt(g,"RAM",tiny,Muted,144,21);
+        TextAt(g,ramUsed.ToString("0.0",CultureInfo.InvariantCulture)+" GB",main,White,171,16);
         Divider(g,232);
-        BatteryIcon(g,244,21);
+        SystemGlyph.Draw(g,SystemGlyph.Battery(battery,plugged),254,27,21,15,White);
         TextAt(g,battery<0?"—":battery+"%",main,White,267,16);
-        using(var p=new Pen(Accent,1.5f)) {
-            p.StartCap=LineCap.Round; p.EndCap=LineCap.Round;
-            float dy=(float)(3-6*growth);
-            g.DrawLines(p,new PointF[]{new PointF(323,27-dy),new PointF(328,27+dy),new PointF(333,27-dy)});
-        }
+        SystemGlyph.Draw(g,growth>.5?SystemGlyph.ChevronUp:SystemGlyph.ChevronDown,328,27,12,10,White);
         if(growth>0.02) {
             using(var clip=Round(new RectangleF(0,0,LogicalWidth,h),PanelRadius)) g.SetClip(clip,CombineMode.Intersect);
             using(var p=new Pen(Color.FromArgb(49,49,49))) g.DrawLine(p,18,54,330,54);

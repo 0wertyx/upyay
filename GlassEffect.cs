@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Drawing.Drawing2D;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -44,6 +45,39 @@ internal static class GlassEffect {
         IntPtr dc=graphics.GetHdc();try{var rect=new NativeRect{Left=area.Left,Top=area.Top,Right=area.Right,Bottom=area.Bottom};FillRect(dc,ref rect,GetStockObject(4));}finally{graphics.ReleaseHdc(dc);}
     }
     internal static Color Rim(Color c){return Color.FromArgb(Math.Max((int)c.R,100),Math.Max((int)c.G,100),Math.Max((int)c.B,108));}
+}
+// Lightweight optical treatment over the actual compositor backdrop. No desktop capture.
+internal static class GlassSurface {
+    static GraphicsPath Inset(GraphicsPath source,RectangleF rect,float inset){
+        var p=(GraphicsPath)source.Clone();
+        if(rect.Width>inset*2&&rect.Height>inset*2){
+            float sx=(rect.Width-inset*2)/rect.Width,sy=(rect.Height-inset*2)/rect.Height;
+            using(var m=new Matrix(sx,0,0,sy,rect.X*(1-sx)+inset,rect.Y*(1-sy)+inset))p.Transform(m);
+        }
+        return p;
+    }
+    internal static void Paint(Graphics g,GraphicsPath shape,RectangleF rect,Color background,Color rim,int opacity,bool native){
+        if(rect.Width<3||rect.Height<3)return;
+        var state=g.Save();g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        int top=native?Math.Max(55,(int)(96*opacity/100f)):Math.Min(218,opacity*220/100);
+        int bottom=native?Math.Max(top,(int)(126*opacity/100f)):Math.Min(232,top+14);
+        using(var b=new LinearGradientBrush(rect,Color.FromArgb(top,background),Color.FromArgb(bottom,ControlPaint.Dark(background,.12f)),90f))g.FillPath(b,shape);
+        // Gentle top reflection; the material stays transparent and the icons remain opaque.
+        using(var b=new LinearGradientBrush(rect,Color.Transparent,Color.Transparent,90f)){
+            b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.12f,.42f,1f},Colors=new[]{Color.FromArgb(25,255,255,255),Color.FromArgb(8,255,255,255),Color.Transparent,Color.Transparent}};
+            g.FillPath(b,shape);
+        }
+        // Stroke lies fully inside the antialiased silhouette instead of being clipped by the HWND.
+        Color highlight=Color.FromArgb((rim.R+3*255)/4,(rim.G+3*255)/4,(rim.B+3*255)/4);
+        using(var outline=Inset(shape,rect,.75f))
+        using(var b=new LinearGradientBrush(rect,Color.Transparent,Color.Transparent,90f)){
+            b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.18f,.48f,.78f,1f},Colors=new[]{Color.FromArgb(155,highlight),Color.FromArgb(78,highlight),Color.FromArgb(23,highlight),Color.FromArgb(42,highlight),Color.FromArgb(100,highlight)}};
+            using(var p=new Pen(b,1.05f){LineJoin=LineJoin.Round})g.DrawPath(p,outline);
+        }
+        using(var inner=Inset(shape,rect,1.8f))
+        using(var p=new Pen(Color.FromArgb(22,255,255,255),.75f){LineJoin=LineJoin.Round})g.DrawPath(p,inner);
+        g.Restore(state);
+    }
 }
 internal static class GlassGeometry {
     internal static void Split(Rectangle outer,int coreOffset,int coreWidth,int collapsedHeight,int overlap,out Rectangle header,out Rectangle body){
@@ -174,6 +208,7 @@ internal sealed class GlassLayer:IDisposable {
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
     readonly Form owner;
+    readonly Action updateShape;
     GlassBackdrop header,body;
     IntPtr installed,dc,dib,old,bits;
     Bitmap bitmap;
@@ -181,7 +216,7 @@ internal sealed class GlassLayer:IDisposable {
     bool queued,rendering,disposed,systemAcrylic;
     internal bool Active{get;private set;}
     internal bool Native{get;private set;}
-    internal GlassLayer(Form owner){this.owner=owner;}
+    internal GlassLayer(Form owner,Action updateShape){this.owner=owner;this.updateShape=updateShape;}
     private void SetLayered(bool enabled){
         if(!owner.IsHandleCreated)return;
         IntPtr hwnd=owner.Handle;int style=GetWindowLong(hwnd,-20);
@@ -190,12 +225,12 @@ internal sealed class GlassLayer:IDisposable {
     }
     internal void Configure(bool requested,int opacity,bool system){
         if(disposed)return;
-        if(!requested){Disable();owner.Opacity=opacity/100.0;return;}
+        if(!requested){Disable();owner.Opacity=opacity/100.0;updateShape();return;}
         if(Active&&owner.IsHandleCreated&&installed==owner.Handle&&systemAcrylic==system)return;
         Disable();systemAcrylic=system;
         owner.Opacity=1;owner.AllowTransparency=false;installed=owner.Handle;
         // Clear legacy uniform opacity first; ULW requires a fresh layered style.
-        SetLayered(false);SetLayered(true);Active=true;
+        SetLayered(false);SetLayered(true);Active=true;updateShape();
         header=new GlassBackdrop(systemAcrylic);
         Native=header.Prepare();
         if(!Native){header.Dispose();header=null;}
@@ -266,6 +301,6 @@ internal sealed class GlassLayer:IDisposable {
         }finally{rendering=false;}
     }
     internal void ValidatePaint(){if(owner.IsHandleCreated)ValidateRect(owner.Handle,IntPtr.Zero);}
-    private void Fail(){Disable();owner.Opacity=0.84;owner.Invalidate();}
+    private void Fail(){Disable();owner.Opacity=0.84;updateShape();owner.Invalidate();}
     public void Dispose(){if(disposed)return;disposed=true;Disable();}
 }
