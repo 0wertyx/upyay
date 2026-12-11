@@ -45,5 +45,5 @@ internal static class GlassEffect {
             FillRect(dc,ref rect,GetStockObject(4));
         }finally{graphics.ReleaseHdc(dc);}
     }
-    internal static Color Rim(Color configured){return Color.FromArgb(Math.Max(configured.R,100),Math.Max(configured.G,100),Math.Max(configured.B,108));}
+    internal static Color Rim(Color configured){return Color.FromArgb(Math.Max((int)configured.R,100),Math.Max((int)configured.G,100),Math.Max((int)configured.B,108));}
 }
