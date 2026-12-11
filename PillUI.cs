@@ -187,6 +187,8 @@ internal class PillWindow : Form {
     // native DWM acrylic under WinForms child windows or fade down to zero.
     protected virtual double RestOpacity{get{return .98;}}
     protected virtual int EntryOffset{get{return -12;}}
+    protected virtual int EntryOffsetX{get{return 0;}}
+    protected virtual int EntryDuration{get{return 220;}}
     protected override void SetVisibleCore(bool value){
         if(uiReady&&value&&!Visible)Opacity=Math.Max(.64,RestOpacity*.76);
         base.SetVisibleCore(value);
@@ -197,8 +199,8 @@ internal class PillWindow : Form {
         else{UiMotion.Cancel(windowMotion);if(transition&&!closingMotion&&!IsDisposed){applyingMotion=true;try{Location=resting;}finally{applyingMotion=false;}}transition=false;closingMotion=false;}
     }
     void BeginOpen(){
-        resting=Location;int dy=EntryOffset;double target=RestOpacity,start=Math.Max(.64,target*.76);transition=true;closingMotion=false;
-        UiMotion.Begin(this,windowMotion,220,t=>{double u=UiMotion.Out(t);ApplyVisual(new Point(resting.X,resting.Y+(int)Math.Round(dy*(1-u))),UiMotion.Mix(start,target,u));},delegate{transition=false;});
+        resting=Location;int dy=EntryOffset,dx=EntryOffsetX;double target=RestOpacity,start=Math.Max(.64,target*.76);transition=true;closingMotion=false;
+        UiMotion.Begin(this,windowMotion,EntryDuration,t=>{double u=UiMotion.Out(t);ApplyVisual(new Point(resting.X+(int)Math.Round(dx*(1-u)),resting.Y+(int)Math.Round(dy*(1-u))),UiMotion.Mix(start,target,u));},delegate{transition=false;});
     }
     void ApplyVisual(Point pos,double alpha){
         applyingMotion=true;try{if(Location!=pos)Location=pos;if(Math.Abs(Opacity-alpha)>.002)Opacity=alpha;}finally{applyingMotion=false;}
@@ -209,8 +211,8 @@ internal class PillWindow : Form {
     internal void Dismiss(){
         if(IsDisposed||closingMotion)return;
         if(!Visible||!IsHandleCreated){Close();return;}
-        UiMotion.Cancel(windowMotion);Point start=Location;double alpha=Opacity;int dy=EntryOffset/2;transition=true;closingMotion=true;
-        UiMotion.Begin(this,windowMotion,145,t=>{double u=UiMotion.In(t);ApplyVisual(new Point(start.X,start.Y+(int)Math.Round(dy*u)),UiMotion.Mix(alpha,Math.Max(.64,RestOpacity*.76),u));},delegate{transition=false;Close();});
+        UiMotion.Cancel(windowMotion);Point start=Location;double alpha=Opacity;int dy=EntryOffset/2,dx=EntryOffsetX;transition=true;closingMotion=true;
+        UiMotion.Begin(this,windowMotion,EntryOffsetX!=0?250:145,t=>{double u=UiMotion.In(t);ApplyVisual(new Point(start.X+(int)Math.Round(dx*u),start.Y+(int)Math.Round(dy*u)),UiMotion.Mix(alpha,Math.Max(.64,RestOpacity*.76),u));},delegate{transition=false;Close();});
     }
     protected override void Dispose(bool disposing){if(disposing)UiMotion.Cancel(windowMotion);base.Dispose(disposing);}
 

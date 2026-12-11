@@ -197,7 +197,7 @@ internal sealed class DockManager : IDisposable {
     internal void UpdateVolume(){Volume=AudioControls.GetMaster();}
     internal float Scale{get{return scale;}}
     internal AppearanceSettings Theme{get{return profile.Theme;}}
-    private static string PathName{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","modules.txt");}}
+    private static string PathName{get{return ProfileStorage.FileFor("modules.txt");}}
     internal DockManager(Island host,float scale){this.host=host;this.scale=scale;profile=new DockProfile(host.DockTheme);Load();}
     int Px(int n){return (int)Math.Round(n*scale);}
     internal int WidthOf(int side){int width=0;if(enabled)foreach(var m in Items)if(m.Side==side)width+=m.Width;return width;}
@@ -257,11 +257,11 @@ internal sealed class DockManager : IDisposable {
         using(var dialog=new PillWindow("Dock appearance",new Size(510,410))){
             dialog.Header("Settings · Glass",510);
             dialog.LabelAt("Independent floating appearance, saved in the upyay profile.",20,64,470,40,true);
-            var theme=profile.Theme.Copy();PillButton glassButton=null;Label radiusLabel=null,opacityLabel=null;PillSlider radiusSlider=null,opacitySlider=null;
+            var theme=profile.Theme.Copy();bool dirty=false,ready=false;var autosave=new Timer{Interval=300};Action schedule=delegate{if(!ready)return;dirty=true;autosave.Stop();autosave.Start();};PillButton glassButton=null;Label radiusLabel=null,opacityLabel=null;PillSlider radiusSlider=null,opacitySlider=null;
             Action refresh=delegate{
                 glassButton.Text=!theme.Glass?"Glass: OFF":theme.NativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=theme.Glass;
                 radiusSlider.Value=theme.Radius;opacitySlider.Value=theme.Opacity;radiusLabel.Text=theme.Glass&&!theme.NativeAcrylic?"Pill":theme.Radius+" px";
-                opacityLabel.Text=theme.Opacity+"%";
+                opacityLabel.Text=theme.Opacity+"%";schedule();
             };
             glassButton=dialog.Pill("",20,112,470,39,delegate{if(!theme.Glass){theme.Glass=true;theme.NativeAcrylic=false;}else if(!theme.NativeAcrylic)theme.NativeAcrylic=true;else{theme.Glass=false;theme.NativeAcrylic=false;}refresh();});
             dialog.LabelAt("Corner radius",20,163,150,35);
@@ -277,13 +277,15 @@ internal sealed class DockManager : IDisposable {
             for(int n=0;n<3;n++){Color c=back[n],e=edges[n];var q=dialog.Pill("",298+n*54,249,46,35,delegate{bg.Text=Hex(c);});q.FillColor=c;var p=dialog.Pill("",298+n*54,290,46,35,delegate{line.Text=Hex(e);});p.FillColor=e;}
             var state=dialog.LabelAt("",20,329,470,28,true);
             dialog.Pill("Copy island theme",20,361,210,39,delegate{theme=host.DockTheme.Copy();bg.Text=Hex(theme.Background);line.Text=Hex(theme.Border);refresh();});
-            dialog.Pill("Save & apply",240,361,250,39,delegate{
+            Action save=delegate{
                 Color nextBg,nextBorder;if(!ParseHex(bg.Text,out nextBg)||!ParseHex(line.Text,out nextBorder)||nextBg.GetBrightness()>0.45f){state.Text="Use a dark #RRGGBB background and valid edge color.";return;}
                 theme.Background=nextBg;theme.Border=nextBorder;var previous=profile.Theme;profile.Theme=theme;
                 if(!Save()){profile.Theme=previous;state.Text="Could not save dock settings.";return;}
-                UpdateTheme();host.Invalidate();dialog.Close();
-            },true);
-            refresh();dialog.ShowDialog();
+                dirty=false;UpdateTheme();host.Invalidate();state.Text="Saved automatically.";
+            };
+            dialog.Pill("Done",240,361,250,39,delegate{if(dirty)save();dialog.Dismiss();},true);
+            refresh();ready=true;bg.TextChanged+=delegate{schedule();};line.TextChanged+=delegate{schedule();};
+            autosave.Tick+=delegate{autosave.Stop();if(dirty)save();};dialog.FormClosing+=delegate{if(dirty)save();autosave.Stop();};dialog.Disposed+=delegate{autosave.Dispose();};dialog.ShowDialog();
         }
     }
     private void Load(){
@@ -299,7 +301,7 @@ internal sealed class DockManager : IDisposable {
     }
     private bool Save(){
         try{Directory.CreateDirectory(Path.GetDirectoryName(PathName));var lines=new List<string>{"enabled,"+(enabled?"1":"0"),profile.Serialize()};
-            foreach(var m in Items)lines.Add(((int)m.Kind)+","+m.Side+","+m.X+","+m.Y+","+(m.OwnStyle?"1":"0")+","+m.SizePercent+","+m.Radius+","+m.Opacity+","+m.Background.ToArgb()+","+m.Border.ToArgb());File.WriteAllLines(PathName,lines.ToArray());return true;
+            foreach(var m in Items)lines.Add(((int)m.Kind)+","+m.Side+","+m.X+","+m.Y+","+(m.OwnStyle?"1":"0")+","+m.SizePercent+","+m.Radius+","+m.Opacity+","+m.Background.ToArgb()+","+m.Border.ToArgb());return ProfileStorage.WriteLines(PathName,lines.ToArray());
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
     private Rectangle Initial(DockItem m){
@@ -452,11 +454,9 @@ internal sealed class DockManager : IDisposable {
         if(activeDrag==m)activeDrag=null;layoutStamp=LayoutStamp();Save();host.RelayoutDock();SyncVisibility();
     }
     internal void Menu(DockItem item,Point at){
+        if(item.Side==0)return;
         var menu=new IslandMenu(scale,null);
-        menu.Add(item.Kind+" · style",false,delegate{EditStyle(item);});
-        menu.Add("Module settings",false,ShowSettings);
         if(item.Side!=0)menu.Add("Detach module",false,delegate{item.Side=0;item.X=item.Y=int.MinValue;ShowFloating();Save();host.RelayoutDock();});
-        menu.Add("Reset positions",false,Reset);
         menu.OpenAt(at,MenuTheme(item));
     }
     private void EditStyle(DockItem item){
@@ -464,14 +464,15 @@ internal sealed class DockManager : IDisposable {
             dialog.Header(item.Kind+" · style",510);
             dialog.LabelAt("Floating appearance. Glass follows dock profile; attached pills inherit the island surface.",20,65,470,40,true);
             int size=item.SizePercent, radius=item.OwnStyle?item.Radius:Theme.Radius, opacity=item.OwnStyle?item.Opacity:Theme.Opacity;
+            bool dirty=false;var autosave=new Timer{Interval=300};Action schedule=delegate{dirty=true;autosave.Stop();autosave.Start();};
             Color bg=item.OwnStyle?item.Background:Theme.Background,line=item.OwnStyle?item.Border:Theme.Border;
             var sizeLabel=dialog.LabelAt(size+"%",407,117,83,35);
             var radiusLabel=dialog.LabelAt(radius+" px",407,164,83,35);
             var opacityLabel=dialog.LabelAt(opacity+"%",407,211,83,35);
             dialog.LabelAt("Width",20,117,150,35);dialog.LabelAt("Corners",20,164,150,35);dialog.LabelAt("Opacity",20,211,150,35);
-            dialog.Slider(175,117,222,35,80,125,size,n=>{size=n;sizeLabel.Text=n+"%";});
-            dialog.Slider(175,164,222,35,4,27,radius,n=>{radius=n;radiusLabel.Text=n+" px";});
-            dialog.Slider(175,211,222,35,55,100,opacity,n=>{opacity=n;opacityLabel.Text=n+"%";});
+            dialog.Slider(175,117,222,35,80,125,size,n=>{size=n;sizeLabel.Text=n+"%";schedule();});
+            dialog.Slider(175,164,222,35,4,27,radius,n=>{radius=n;radiusLabel.Text=n+" px";schedule();});
+            dialog.Slider(175,211,222,35,55,100,opacity,n=>{opacity=n;opacityLabel.Text=n+"%";schedule();});
             dialog.LabelAt("Background",20,260,150,35);dialog.LabelAt("Border",20,307,150,35);
             var bgHex=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(bg)};
             var lineHex=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(line)};
@@ -480,14 +481,16 @@ internal sealed class DockManager : IDisposable {
             Color[] borders={Color.FromArgb(63,63,63),Color.FromArgb(200,200,200),Color.FromArgb(157,112,248)};
             for(int n=0;n<3;n++){Color c=back[n],b=borders[n];var a=dialog.Pill("",298+n*54,260,46,35,delegate{bgHex.Text=Hex(c);});a.FillColor=c;a.AccessibleName=Hex(c);var p=dialog.Pill("",298+n*54,307,46,35,delegate{lineHex.Text=Hex(b);});p.FillColor=b;p.AccessibleName=Hex(b);}
             var message=dialog.LabelAt("",20,351,470,27,true);
-            dialog.Pill("Use dock theme",20,393,210,39,delegate{item.OwnStyle=false;item.SizePercent=100;ApplyStyle(item);dialog.Close();});
-            dialog.Pill("Apply",244,393,246,39,delegate{
+            dialog.Pill("Use dock theme",20,393,210,39,delegate{dirty=false;autosave.Stop();item.OwnStyle=false;item.SizePercent=100;ApplyStyle(item);dialog.Dismiss();});
+            Action save=delegate{
                 Color nextBg,nextBorder;
                 if(!ParseHex(bgHex.Text,out nextBg)||!ParseHex(lineHex.Text,out nextBorder)||nextBg.GetBrightness()>0.45f){message.Text="Use valid #RRGGBB and a dark background.";return;}
                 int width=(int)Math.Round(item.BaseWidth*size/100.0);
                 if(enabled&&item.Side!=0&&(TotalWidth-item.Width+width)*scale>Screen.PrimaryScreen.Bounds.Width-16){message.Text="Not enough room on the island.";return;}
-                item.OwnStyle=true;item.SizePercent=size;item.Radius=radius;item.Opacity=opacity;item.Background=nextBg;item.Border=nextBorder;ApplyStyle(item);dialog.Close();
-            },true);dialog.ShowDialog();
+                item.OwnStyle=true;item.SizePercent=size;item.Radius=radius;item.Opacity=opacity;item.Background=nextBg;item.Border=nextBorder;dirty=false;ApplyStyle(item);message.Text="Saved automatically.";
+            };
+            dialog.Pill("Done",244,393,246,39,delegate{if(dirty)save();dialog.Dismiss();},true);
+            bgHex.TextChanged+=delegate{schedule();};lineHex.TextChanged+=delegate{schedule();};autosave.Tick+=delegate{autosave.Stop();if(dirty)save();};dialog.FormClosing+=delegate{if(dirty)save();autosave.Stop();};dialog.Disposed+=delegate{autosave.Dispose();};dialog.ShowDialog();
         }
     }
     private static string Hex(Color c){return String.Format("#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}

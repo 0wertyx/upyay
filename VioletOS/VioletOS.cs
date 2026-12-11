@@ -162,6 +162,8 @@ namespace VioletOS {
             if(!UpdateFeed.DescribeFailure(new System.Net.WebException("private details",System.Net.WebExceptionStatus.NameResolutionFailure)).Contains("DNS"))return 78;
             if(!UpdateFeed.DescribeFailure(new System.Threading.Tasks.TaskCanceledException()).Contains("timed out"))return 79;
             if(!UpdateFeed.DescribeFailure(new System.Net.Http.HttpRequestException("GitHub HTTP 403 (access denied or rate limited).")).Contains("403"))return 80;
+            string scratch=Path.Combine(Path.GetTempPath(),"upyay-test-"+Guid.NewGuid().ToString("N"));
+            try{string sample=Path.Combine(scratch,"profile.txt");if(!ProfileStorage.WriteLines(sample,new[]{"first"})||!ProfileStorage.WriteLines(sample,new[]{"second"})||File.ReadAllText(sample).Trim()!="second")return 81;}finally{if(Directory.Exists(scratch))Directory.Delete(scratch,true);}
             return 0;
         }
         [STAThread] static int Main(string[] args) {
@@ -235,7 +237,7 @@ namespace VioletOS {
         double lastAnimation;
         readonly List<Hit> hits=new List<Hit>();
         readonly Shortcut[][] desks = {
-            new[]{new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Browser","Default browser","https://www.google.com","W"),new Shortcut("Settings","upyay Control center","ms-settings:","S")},
+            new[]{new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Browser","Default browser","https://www.google.com","W"),new Shortcut("Settings","Windows settings","ms-settings:","S")},
             new[]{new Shortcut("Editor","Notepad","notepad.exe","N"),new Shortcut("Terminal","Command prompt","cmd.exe",">_"),new Shortcut("Files","Windows Explorer","explorer.exe","F"),new Shortcut("Calculator","Calculator","calc.exe","C")},
             new[]{new Shortcut("Games","Installed apps","ms-settings:appsfeatures","G"),new Shortcut("Sound","Audio settings","ms-settings:sound","A"),new Shortcut("Display","Display settings","ms-settings:display","D"),new Shortcut("Network","Network settings","ms-settings:network","W")},
             new[]{new Shortcut("Startup","Startup apps","ms-settings:startupapps","S"),new Shortcut("Storage","Storage settings","ms-settings:storagesense","D"),new Shortcut("Apps","Installed apps","ms-settings:appsfeatures","A"),new Shortcut("Taskbar","upyay Control center","ms-settings:taskbar","T")}

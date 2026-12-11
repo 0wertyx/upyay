@@ -120,7 +120,7 @@ internal sealed class ClockState {
     internal DateTime? Deadline;
     internal TimeSpan Remaining{get{return Deadline.HasValue?Deadline.Value-DateTime.UtcNow:TimeSpan.Zero;}}
     internal bool Expired(){if(Deadline.HasValue&&Remaining<=TimeSpan.Zero){Deadline=null;return true;}return false;}
-    static string Folder{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","notes");}}
+    static string Folder{get{return ProfileStorage.FileFor("notes");}}
     static string PathFor(DateTime date){return Path.Combine(Folder,date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)+".txt");}
     internal static string Read(DateTime date){try{return File.ReadAllText(PathFor(date));}catch{return "";}}
     internal static bool Save(DateTime date,string note){try{Directory.CreateDirectory(Folder);File.WriteAllText(PathFor(date),note);return true;}catch{return false;}}

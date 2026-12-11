@@ -384,7 +384,8 @@ internal sealed class TranslatorWindow : PillWindow {
         LabelAt("MyMemory · internet translation · no local model needed",20,59,660,25,true);
         source=Combo(20,99,236);target=Combo(330,99,236);
         foreach(var lang in TranslationService.Languages){source.Items.Add(lang);if(lang.Code!="auto")target.Items.Add(lang);}
-        source.SelectedIndex=live.Source==null?0:Math.Max(0,source.Items.IndexOf(live.Source));target.SelectedIndex=live.Target==null?1:Math.Max(0,target.Items.IndexOf(live.Target));
+        var saved=ProfileStorage.ReadChoices("translator.txt",0,1);
+        source.SelectedIndex=live.Source==null?Math.Max(0,Math.Min(source.Items.Count-1,saved[0])):Math.Max(0,source.Items.IndexOf(live.Source));target.SelectedIndex=live.Target==null?Math.Max(0,Math.Min(target.Items.Count-1,saved[1])):Math.Max(0,target.Items.IndexOf(live.Target));
         Pill("Swap",264,95,58,36,Swap);Pill("Paste",574,95,106,36,PasteClipboard);
         LabelAt("Source text",20,140,320,25,true);LabelAt("Translation",360,140,320,25,true);
         input=Editor(20,170,320,202,false);output=Editor(360,170,320,202,true);
@@ -395,8 +396,8 @@ internal sealed class TranslatorWindow : PillWindow {
         liveButton=Pill("",20,428,340,39,ToggleLive);
         Pill("Live Typer / T9 · Ctrl+Alt+Y",370,428,310,39,openTyper);
         status=LabelAt("Select text in other apps after enabling Live Select.",20,480,660,38,true);
-        source.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);};
-        target.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);};
+        source.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);ProfileStorage.SaveChoices("translator.txt",source.SelectedIndex,target.SelectedIndex);};
+        target.SelectedIndexChanged+=delegate{Change();live.SetLanguages(From,To);ProfileStorage.SaveChoices("translator.txt",source.SelectedIndex,target.SelectedIndex);};
         input.TextChanged+=delegate{Change();};
         debounce.Tick+=delegate{debounce.Stop();Translate(false);};
         live.Changed+=RefreshLive;RefreshLive();
@@ -593,7 +594,7 @@ internal sealed class LiveTyperWindow : PillWindow {
         source=Combo(20,94,260);target=Combo(350,94,260);
         source.Items.Add(new TranslationLanguage("system","System language"));
         foreach(var lang in TranslationService.Languages){source.Items.Add(lang);if(lang.Code!="auto")target.Items.Add(lang);}
-        source.SelectedIndex=0;target.SelectedIndex=0;
+        var saved=ProfileStorage.ReadChoices("typer.txt",0,0,2);source.SelectedIndex=Math.Max(0,Math.Min(source.Items.Count-1,saved[0]));target.SelectedIndex=Math.Max(0,Math.Min(target.Items.Count-1,saved[1]));mode=Math.Max(0,Math.Min(2,saved[2]));
         Pill("⇄",287,92,56,35,Swap);
         LabelAt("Type in your language",20,134,286,25,true);
         outputLabel=LabelAt("Translated draft",324,134,286,25,true);
@@ -605,7 +606,7 @@ internal sealed class LiveTyperWindow : PillWindow {
         Pill("Clear",155,400,100,36,delegate{input.Clear();input.Focus();});
         insertButton=Pill("Insert · Ctrl+Enter",365,400,245,36,delegate{Insert();},true);
         input.TextChanged+=delegate{Change();};
-        source.SelectedIndexChanged+=delegate{Change();};target.SelectedIndexChanged+=delegate{Change();};
+        source.SelectedIndexChanged+=delegate{SaveTyperChoices();Change();};target.SelectedIndexChanged+=delegate{SaveTyperChoices();Change();};
         debounce.Tick+=delegate{debounce.Stop();Translate();};
         spellingTimer.Tick+=delegate{spellingTimer.Stop();SpellTick();};
         input.KeyUp+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right||e.KeyCode==Keys.Up||e.KeyCode==Keys.Down||e.KeyCode==Keys.Home||e.KeyCode==Keys.End)ScheduleSpelling();};
@@ -625,7 +626,8 @@ internal sealed class LiveTyperWindow : PillWindow {
         foreach(var lang in TranslationService.Languages)if(lang.Code==code||(code=="zh"&&lang.Code=="zh-CN"))return lang;
         return TranslationService.Languages[0];
     }} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
-    void CycleMode(){mode=(mode+1)%3;UpdateMode();Change();input.Focus();}
+    void SaveTyperChoices(){ProfileStorage.SaveChoices("typer.txt",source.SelectedIndex,target.SelectedIndex,mode);}
+    void CycleMode(){mode=(mode+1)%3;SaveTyperChoices();UpdateMode();Change();input.Focus();}
     void UpdateMode(){
         modeButton.Text=mode==0?"Translate":mode==1?"T9 only · offline":"T9 + Translate";
         modeButton.Selected=mode!=0;target.Enabled=mode!=1;
