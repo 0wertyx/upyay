@@ -142,6 +142,12 @@ namespace VioletOS {
             if(!NativeTaskbarLayout.IsFullRegion(new Rectangle(0,1,1920,47),new Size(1920,48)))return 66;
             if(NativeTaskbarLayout.IsFullRegion(new Rectangle(400,0,1000,48),new Size(1920,48)))return 67;
             if(NativeTaskbarLayout.IsFullRegion(new Rectangle(0,0,1920,20),new Size(1920,48)))return 68;
+            string sha=new string('a',40);
+            string feed="{\"workflow_runs\":[{\"id\":12,\"run_number\":20,\"head_branch\":\"main\",\"event\":\"push\",\"status\":\"completed\",\"conclusion\":\"success\",\"head_repository\":{\"full_name\":\"0wertyx/upyay\"},\"head_sha\":\""+sha+"\"},{\"id\":13,\"run_number\":21,\"head_branch\":\"main\",\"event\":\"pull_request\",\"status\":\"completed\",\"conclusion\":\"success\",\"head_repository\":{\"full_name\":\"0wertyx/upyay\"},\"head_sha\":\""+sha+"\"}]}";
+            var offer=UpdateFeed.SelectRun(feed,19);
+            if(offer==null||offer.RunId!=12||offer.RunNumber!=20||UpdateFeed.SelectRun(feed,20)!=null)return 69;
+            if(UpdateFeed.ArtifactId("{\"artifacts\":[{\"id\":1,\"name\":\"upyay-windows-x64\",\"size_in_bytes\":12,\"expired\":true},{\"id\":2,\"name\":\"upyay-windows-x64\",\"size_in_bytes\":12,\"expired\":false}]}")!=2)return 70;
+            if(UpdateFeed.SelectRun("invalid",0)!=null||UpdateFeed.ArtifactId("{}")!=0)return 71;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
