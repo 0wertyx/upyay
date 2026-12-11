@@ -193,7 +193,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
         if(enabled&&current!=null&&(!IsCurrent(current)||!NativeVisible()||Bounds(current.Window)!=current.Bar)){Restore();}
         if(!enabled||pending!=null||clock.ElapsedMilliseconds<next)return;
         next=clock.ElapsedMilliseconds+1600;
-        pending=Task.Factory.StartNew(Inspect,TaskCreationOptions.LongRunning);
+        pending=Task.Factory.StartNew<Sample>(Inspect,TaskCreationOptions.LongRunning);
     }
     public void Dispose(){disposed=true;enabled=false;Restore();}
 }
