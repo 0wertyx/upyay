@@ -162,7 +162,7 @@ internal class QuickPanel:PillWindow {
     internal void Attach(Rectangle source,AppearanceSettings theme){
         anchor=source;skin=theme.Copy();BackColor=skin.Background;
         // The tint is stable from the first frame; never fade the foreground to zero.
-        Opacity=skin.Glass?Math.Max(.78,Math.Min(.94,.78+skin.Opacity*.0016)):1;
+        Opacity=skin.Glass?Math.Max(.70,Math.Min(.84,.60+skin.Opacity*.0024)):1;
         Reposition();Shape();
     }
     void Shape(){

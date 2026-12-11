@@ -352,6 +352,8 @@ internal sealed class Island : Form
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(glass!=null&&glass.Active&&Visible)RenderGlass();else SyncGlass();}
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(Visible)WindowOrder.Raise(this,IntPtr.Zero);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
     protected override void WndProc(ref Message m){
+        // A dock click must not steal focus before its flyout receives the toggle.
+        if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
         if(m.Msg==0x0312&&m.WParam.ToInt32()==TranslatorHotkey){OpenTranslator(true);m.Result=IntPtr.Zero;return;}
         if(m.Msg==0x0312&&m.WParam.ToInt32()==TyperHotkey){ShowTyper();m.Result=IntPtr.Zero;return;}
         if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
