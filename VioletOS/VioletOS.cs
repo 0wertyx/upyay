@@ -42,6 +42,13 @@ namespace VioletOS {
             if(DockMotion.Duration(a,b)<=DockMotion.Duration(a,new Rectangle(50,410,120,54)))return 13;
             if(DockMotion.Interpolate(a,b,0)!=a||DockMotion.Interpolate(a,b,1)!=b)return 14;
             var middle=DockMotion.Interpolate(a,b,0.5);if(middle.Y<=a.Y||middle.Y>=b.Y||middle.Width!=a.Width)return 15;
+            Rectangle header,extension;
+            GlassGeometry.Split(new Rectangle(100,10,1000,205),326,348,54,10,out header,out extension);
+            if(header.Height!=54||header.Width!=1000||extension.Width!=348||extension.Left!=426||extension.Bottom!=215||extension.Top!=54)return 16;
+            GlassGeometry.Split(new Rectangle(100,10,1000,54),326,348,54,10,out header,out extension);
+            if(!extension.IsEmpty||header.Height!=54)return 17;
+            GlassGeometry.Split(new Rectangle(100,10,348,205),0,348,54,10,out header,out extension);
+            if(!extension.IsEmpty||header.Height!=205)return 18;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
