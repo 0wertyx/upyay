@@ -478,7 +478,8 @@ internal sealed class DockFloat:Form {
     readonly DockManager manager;readonly DockItem item;
     long motionStarted;double motionDuration;
     bool animating;
-    private bool glassActive,glassReady,applyingGlass;
+    private bool glassReady,applyingGlass;
+    private GlassLayer glass;
     Point pressed,grab;bool held,drag;
     Rectangle start,target;Action done;
     internal DockFloat(DockManager manager,DockItem item){
@@ -490,22 +491,35 @@ internal sealed class DockFloat:Form {
     protected override bool ShowWithoutActivation{get{return true;}}
     internal void ApplyTheme(){
         if(applyingGlass)return;applyingGlass=true;glassReady=true;
-        try{glassActive=GlassEffect.Apply(this,manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity);}
+        try{if(glass==null)glass=new GlassLayer(this);glass.Configure(manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity);}
         finally{applyingGlass=false;}
         UpdateShape();Invalidate();
     }
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(glassReady&&!applyingGlass)ApplyTheme();}
-    protected override void OnPaintBackground(PaintEventArgs e){if(glassActive)GlassEffect.Clear(e.Graphics,ClientRectangle);else base.OnPaintBackground(e);}
-    protected override void WndProc(ref Message m){base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyTheme();}
+    protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
+    private void SyncGlass(){if(glass!=null)glass.Sync(Bounds,Rectangle.Empty);}
+    private void RenderGlass(){if(glass==null||!glass.Active)return;SyncGlass();glass.Present(delegate(Graphics g){PaintDock(g,true,glass.Native);});}
+    protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncGlass();}
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void WndProc(ref Message m){
+        if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
+        base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyTheme();}
     protected override void OnResize(EventArgs e){base.OnResize(e);UpdateShape();}
     private void UpdateShape(){if(Width<3||Height<3||manager==null||item==null)return;using(var path=Island.Round(new RectangleF(0,0,Width,Height),(item.OwnStyle?item.Radius:27)*manager.Scale)){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
     protected override void OnPaint(PaintEventArgs e){
-        base.OnPaint(e);var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.ScaleTransform(manager.Scale,manager.Scale);
+        if(glass!=null&&glass.Active){RenderGlass();return;}
+        base.OnPaint(e);PaintDock(e.Graphics,false,false);
+    }
+    private void PaintDock(Graphics g,bool layered,bool native){
+        g.SmoothingMode=SmoothingMode.AntiAlias;g.ScaleTransform(manager.Scale,manager.Scale);
         float logicalWidth=Width/manager.Scale;
         Color background=item.OwnStyle?item.Background:manager.Theme.Background,border=item.OwnStyle?item.Border:manager.Theme.Border;
         using(var path=Island.Round(new RectangleF(0.6f,0.6f,logicalWidth-1.2f,DockManager.Height-1.2f),item.OwnStyle?item.Radius:27)){
-            if(!glassActive)using(var b=new LinearGradientBrush(new RectangleF(0,0,logicalWidth,DockManager.Height),background,ControlPaint.Dark(background,0.23f),90f))g.FillPath(b,path);
-            using(var p=new Pen(glassActive?GlassEffect.Rim(border):border))g.DrawPath(p,path);
+            if(layered&&native){using(var hit=new SolidBrush(Color.FromArgb(2,0,0,0)))g.FillPath(hit,path);}
+            else {int opacity=item.OwnStyle?item.Opacity:manager.Theme.Opacity;int alpha=layered?Math.Min(224,opacity*255/100):255;using(var b=new LinearGradientBrush(new RectangleF(0,0,logicalWidth,DockManager.Height),Color.FromArgb(alpha,background),Color.FromArgb(alpha,ControlPaint.Dark(background,0.23f)),90f))g.FillPath(b,path);}
+            using(var p=new Pen(layered?GlassEffect.Rim(border):border))g.DrawPath(p,path);
         }
         manager.Draw(g,item,new RectangleF(0,0,logicalWidth,DockManager.Height));
     }
@@ -534,5 +548,5 @@ internal sealed class DockFloat:Form {
     }
     private bool InterruptSnap(){if(!animating)return false;AbortSnap();return true;}
     internal void AbortSnap(){done=null;if(animating){animating=false;manager.UnregisterMotion(this);}}
-    protected override void Dispose(bool disposing){if(disposing)AbortSnap();base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){AbortSnap();if(glass!=null){glass.Dispose();glass=null;}}base.Dispose(disposing);}
 }

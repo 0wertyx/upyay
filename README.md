@@ -23,7 +23,7 @@ Open Control center → Floating modules → Modules: ON. Six optional movable p
 
 ## Glass / Acrylic
 
-The Control center includes a Glass / Acrylic switch for the island and floating dock modules. upyay requests Windows 11 Desktop Acrylic through Desktop Window Manager, including a dark backdrop and a thin glass rim. If the native API is unsupported, the fallback is ordinary translucent tint, not blur. Windows transparency/accessibility settings decide the final appearance; no desktop screenshots or background sampling are used. Disable Glass to restore custom opaque colors and normal opacity controls.
+The Control center includes a Glass / Acrylic switch for the island and floating dock modules. upyay requests Windows 11 Desktop Acrylic through Desktop Window Manager, using separate rounded background windows for the header and central expansion; interactive content is rendered as independent premultiplied-alpha pixels, so the backdrop never fills the unused sides of the expanded island. Native corner radius is controlled by Windows. If the native API is unsupported, the fallback is a shaped translucent tint with independent opaque foreground content, not blur. Windows transparency/accessibility settings decide the final appearance; no desktop screenshots or background sampling are used. Disable Glass to restore custom opaque colors and normal opacity controls.
 
 ## Animation and menus
 

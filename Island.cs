@@ -84,7 +84,8 @@ internal sealed class Island : Form
     private AppearanceSettings appearance = AppearanceSettings.Load();
     private System.Drawing.Icon ownedIcon;
     private bool shuttingDown;
-    private bool glassActive,glassReady,applyingGlass;
+    private bool glassReady,applyingGlass;
+    private GlassLayer glass;
 
     public Island()
     {
@@ -235,13 +236,25 @@ internal sealed class Island : Form
     }
     private void ApplyGlass(){
         if(applyingGlass)return;glassReady=true;applyingGlass=true;
-        try{glassActive=GlassEffect.Apply(this,appearance.Glass,appearance.Opacity);}
+        try{if(glass==null)glass=new GlassLayer(this);glass.Configure(appearance.Glass,appearance.Opacity);}
         finally{applyingGlass=false;}
         Invalidate();
     }
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(glassReady&&!applyingGlass)ApplyGlass();}
-    protected override void OnPaintBackground(PaintEventArgs e){if(glassActive)GlassEffect.Clear(e.Graphics,ClientRectangle);else base.OnPaintBackground(e);}
-    protected override void WndProc(ref Message m){base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyGlass();}
+    protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
+    private void SyncGlass(){
+        if(glass==null||!glass.Active)return;
+        Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*scale),(int)Math.Round(LogicalWidth*scale),(int)Math.Round(MiniHeight*scale),(int)Math.Round(10*scale),out header,out body);
+        glass.Sync(header,body);
+    }
+    private void RenderGlass(){if(glass==null||!glass.Active)return;SyncGlass();glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);});}
+    protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncGlass();}
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);SyncGlass();if(glass!=null)glass.Queue(RenderGlass);}
+    protected override void WndProc(ref Message m){
+        if(glass!=null&&glass.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){glass.ValidatePaint();RenderGlass();m.Result=IntPtr.Zero;return;}}
+        base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyGlass();}
     internal Rectangle DockTargetBounds {get{
         Rectangle screen=Screen.PrimaryScreen.Bounds;int w=(int)Math.Round(CompositeWidth*scale);
         return new Rectangle(CompositeLeft(screen,CompositeWidth,CoreOffset),screen.Top+(int)Math.Round(8*scale),w,(int)Math.Round(MiniHeight*scale));
@@ -518,15 +531,18 @@ internal sealed class Island : Form
     }
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
-        var g=e.Graphics;
+        if(glass!=null&&glass.Active){RenderGlass();return;}
+        base.OnPaint(e);PaintIsland(e.Graphics,false,false);
+    }
+    private void PaintIsland(Graphics g,bool layered,bool native){
         g.ScaleTransform(scale,scale);
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         float h=Height/scale;
         using(var p=FusionShape(CompositeWidth,h,CoreOffset,appearance.Radius)){
-            if(!glassActive)using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),appearance.Background,ControlPaint.Dark(appearance.Background,0.2f),35f))g.FillPath(b,p);
-            using(var pen=new Pen(glassActive?GlassEffect.Rim(appearance.Border):appearance.Border,1))g.DrawPath(pen,p);
+            if(layered&&native){using(var hit=new SolidBrush(Color.FromArgb(2,0,0,0)))g.FillPath(hit,p);}
+            else {int alpha=layered?Math.Min(224,appearance.Opacity*255/100):255;using(var b=new LinearGradientBrush(new RectangleF(0,0,CompositeWidth,h),Color.FromArgb(alpha,appearance.Background),Color.FromArgb(alpha,ControlPaint.Dark(appearance.Background,0.2f)),35f))g.FillPath(b,p);}
+            using(var pen=new Pen(layered?GlassEffect.Rim(appearance.Border):appearance.Border,1))g.DrawPath(pen,p);
         }
         modules.DrawAttached(g);
         g.TranslateTransform(CoreOffset,0);
@@ -559,6 +575,7 @@ internal sealed class Island : Form
         if(disposing && !shuttingDown) {
             shuttingDown=true;
             timer.Stop(); timer.Dispose(); if(frames!=null) frames.Dispose();
+            if(glass!=null){glass.Dispose();glass=null;}
             if(popup!=null) { popup.Close(); popup=null; }
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
