@@ -446,7 +446,7 @@ internal sealed class DockManager : IDisposable {
         menu.Add("Module settings",false,ShowSettings);
         if(item.Side!=0)menu.Add("Detach module",false,delegate{item.Side=0;item.X=item.Y=int.MinValue;ShowFloating();Save();host.RelayoutDock();});
         menu.Add("Reset positions",false,Reset);
-        menu.OpenAt(at);
+        menu.OpenAt(at,MenuTheme(item));
     }
     private void EditStyle(DockItem item){
         using(var dialog=new PillWindow(item.Kind+" · style",new Size(510,450))){
@@ -528,27 +528,30 @@ internal sealed class DockManager : IDisposable {
     [DllImport("user32.dll")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
     static void Key(byte key){keybd_event(key,0,0,UIntPtr.Zero);keybd_event(key,0,2,UIntPtr.Zero);}
     static void Open(string uri){try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}catch{}}
+    Rectangle MenuAnchor(DockItem item){if(item.Side==0&&item.Window!=null&&!item.Window.IsDisposed)return item.Window.Bounds;var r=AttachedRect(item);return new Rectangle(host.Left+(int)Math.Round(r.X*scale),host.Top+(int)Math.Round(r.Y*scale),(int)Math.Round(r.Width*scale),(int)Math.Round(r.Height*scale));}
+    AppearanceSettings MenuTheme(DockItem item){var skin=(item.Side==0?Theme:host.DockTheme).Copy();if(item.Side==0&&item.OwnStyle){skin.Background=item.Background;skin.Border=item.Border;skin.Opacity=item.Opacity;skin.Radius=item.Radius;}return skin;}
     internal void Click(DockItem m,float x){
         float rawX=x;x=x*m.BaseWidth/m.Width;
         switch(m.Kind){
-        case DockKind.Start:host.ShowQuick(DockKind.Start);break;
+        case DockKind.Start:host.ShowQuick(DockKind.Start,MenuAnchor(m),MenuTheme(m));break;
         case DockKind.Apps:
             int i=DockAppLayout.Hit(rawX,apps.Apps.Count,m.Width);
-            if(i==DockAppLayout.Limit&&apps.Apps.Count>DockAppLayout.Limit){ShowApps(null);break;}
+            if(i==DockAppLayout.Limit&&apps.Apps.Count>DockAppLayout.Limit){ShowApps(null,m);break;}
             if(i>=0&&i<Math.Min(DockAppLayout.Limit,apps.Apps.Count)){
-                var group=apps.Apps[i];if(group.Windows.Count==1)OpenApps.Activate(group.Windows[0].Handle);else ShowApps(group);
+                var group=apps.Apps[i];if(group.Windows.Count==1)OpenApps.Activate(group.Windows[0].Handle);else ShowApps(group,m);
             }break;
-        case DockKind.Sound:host.ShowQuick(DockKind.Sound);break;
-        case DockKind.Network:host.ShowQuick(DockKind.Network);break;
-        case DockKind.Power:host.ShowQuick(DockKind.Power);break;
-        case DockKind.Clock:host.ShowQuick(DockKind.Clock);break;
-        case DockKind.Translator:host.ShowQuick(DockKind.Translator);break;
+        case DockKind.Sound:host.ShowQuick(DockKind.Sound,MenuAnchor(m),MenuTheme(m));break;
+        case DockKind.Network:host.ShowQuick(DockKind.Network,MenuAnchor(m),MenuTheme(m));break;
+        case DockKind.Power:host.ShowQuick(DockKind.Power,MenuAnchor(m),MenuTheme(m));break;
+        case DockKind.Clock:host.ShowQuick(DockKind.Clock,MenuAnchor(m),MenuTheme(m));break;
+        case DockKind.Translator:host.ShowQuick(DockKind.Translator,MenuAnchor(m),MenuTheme(m));break;
         }
     }
-    private void ShowApps(DockApp selected){
+    private void ShowApps(DockApp selected,DockItem item){
         var entries=new List<Tuple<string,IntPtr>>();
         foreach(var app in apps.Apps){if(selected!=null&&selected.Key!=app.Key)continue;foreach(var w in app.Windows)entries.Add(Tuple.Create(w.Title,w.Handle));}
         using(var dialog=new QuickPanel("Open windows",new Size(460,435),Cursor.Position)){
+            dialog.Attach(MenuAnchor(item),MenuTheme(item));
             IntPtr target=IntPtr.Zero;int page=0;var rows=new PillButton[7];Action update=delegate{for(int j=0;j<rows.Length;j++){int pos=page*7+j;rows[j].Visible=pos<entries.Count;if(pos<entries.Count)rows[j].Text=entries[pos].Item1;}};
             for(int j=0;j<rows.Length;j++){int slot=j;rows[j]=dialog.Pill("",20,62+j*45,420,39,delegate{int pos=page*7+slot;if(pos<entries.Count){target=entries[pos].Item2;dialog.DialogResult=DialogResult.OK;}});rows[j].TextAlign=ContentAlignment.MiddleLeft;}
             dialog.Pill("‹ Previous",20,390,205,35,delegate{page=Math.Max(0,page-1);update();});dialog.Pill("Next ›",235,390,205,35,delegate{if((page+1)*7<entries.Count)page++;update();});update();
