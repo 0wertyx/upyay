@@ -16,7 +16,11 @@ internal sealed class DockItem {
     internal int Side; // 0 floating, -1 left of island, 1 right
     internal int X=int.MinValue,Y=int.MinValue;
     internal DockFloat Window;
-    internal int Width { get { switch(Kind){
+    internal bool OwnStyle;
+    internal int SizePercent=100,Radius=27,Opacity=100;
+    internal Color Background=Color.FromArgb(19,19,19),Border=Color.FromArgb(63,63,63);
+    internal int Width {get{return (int)Math.Round(BaseWidth*SizePercent/100.0);}}
+    internal int BaseWidth { get { switch(Kind){
         case DockKind.Start:return 60;case DockKind.Apps:return 294;case DockKind.Sound:return 126;
         case DockKind.Network:return 76;case DockKind.Power:return 84;default:return 104;
     } } }
@@ -121,13 +125,14 @@ internal sealed class DockManager : IDisposable {
         }
     }
     internal void ShowSettings(){
-        using(var dialog=new PillWindow("Floating modules",new Size(520,305))){
+        using(var dialog=new PillWindow("Floating modules",new Size(520,402))){
             dialog.Header("Floating modules",520);
             dialog.LabelAt("Drag any module to move it. Drop near the top island to merge.",20,64,480,45,true);
             PillButton toggle=null;
             toggle=dialog.Pill(enabled?"Modules: ON":"Modules: OFF",20,122,480,42,delegate{Toggle();toggle.Text=enabled?"Modules: ON":"Modules: OFF";toggle.Selected=enabled;},enabled);
             dialog.Pill("Reset module positions",20,174,480,42,Reset);
-            dialog.LabelAt("The Windows taskbar is kept intact. You can hide it separately in Control center.",20,228,480,52,true);
+            for(int i=0;i<Items.Length;i++){var item=Items[i];dialog.Pill(item.Kind.ToString()+" · style",20+(i%3)*162,229+(i/3)*44,156,38,delegate{EditStyle(item);});}
+            dialog.LabelAt("The Windows taskbar is kept intact. You can hide it separately in Control center.",20,326,480,52,true);
             dialog.ShowDialog();
         }
     }
@@ -136,13 +141,14 @@ internal sealed class DockManager : IDisposable {
             var fields=line.Split(',');
             if(fields.Length==2&&fields[0]=="enabled"){enabled=fields[1]=="1";continue;}
             int kind,side,x,y;
-            if(fields.Length!=4||!int.TryParse(fields[0],out kind)||!int.TryParse(fields[1],out side)||!int.TryParse(fields[2],out x)||!int.TryParse(fields[3],out y)||kind<0||kind>=Items.Length)continue;
+            if(fields.Length<4||!int.TryParse(fields[0],out kind)||!int.TryParse(fields[1],out side)||!int.TryParse(fields[2],out x)||!int.TryParse(fields[3],out y)||kind<0||kind>=Items.Length)continue;
             var m=Items[kind];m.Side=Math.Max(-1,Math.Min(1,side));m.X=x;m.Y=y;
+            if(fields.Length==10){int n;m.OwnStyle=fields[4]=="1";if(int.TryParse(fields[5],out n))m.SizePercent=Math.Max(80,Math.Min(125,n));if(int.TryParse(fields[6],out n))m.Radius=Math.Max(4,Math.Min(27,n));if(int.TryParse(fields[7],out n))m.Opacity=Math.Max(55,Math.Min(100,n));if(int.TryParse(fields[8],out n))m.Background=Color.FromArgb(n);if(int.TryParse(fields[9],out n))m.Border=Color.FromArgb(n);}
         }}catch(IOException){}catch(UnauthorizedAccessException){}
     }
     private void Save(){
         try{Directory.CreateDirectory(Path.GetDirectoryName(PathName));var lines=new List<string>{"enabled,"+(enabled?"1":"0")};
-            foreach(var m in Items)lines.Add(((int)m.Kind)+","+m.Side+","+m.X+","+m.Y);File.WriteAllLines(PathName,lines.ToArray());
+            foreach(var m in Items)lines.Add(((int)m.Kind)+","+m.Side+","+m.X+","+m.Y+","+(m.OwnStyle?"1":"0")+","+m.SizePercent+","+m.Radius+","+m.Opacity+","+m.Background.ToArgb()+","+m.Border.ToArgb());File.WriteAllLines(PathName,lines.ToArray());
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     private Rectangle Initial(DockItem m){
@@ -210,23 +216,63 @@ internal sealed class DockManager : IDisposable {
     }
     internal void Menu(DockItem item,Point at){
         var menu=new IslandMenu(scale,null);
-        menu.Add("Module: "+item.Kind,false,ShowSettings);
+        menu.Add(item.Kind+" · style",false,delegate{EditStyle(item);});
+        menu.Add("Module settings",false,ShowSettings);
         if(item.Side!=0)menu.Add("Detach module",false,delegate{item.Side=0;item.X=item.Y=int.MinValue;ShowFloating();Save();host.DockChanged();});
         menu.Add("Reset positions",false,Reset);
         menu.OpenAt(at);
+    }
+    private void EditStyle(DockItem item){
+        using(var dialog=new PillWindow(item.Kind+" · style",new Size(510,450))){
+            dialog.Header(item.Kind+" · style",510);
+            dialog.LabelAt("Floating appearance. Attached pills inherit the island theme.",20,65,470,40,true);
+            int size=item.SizePercent, radius=item.OwnStyle?item.Radius:27, opacity=item.OwnStyle?item.Opacity:Theme.Opacity;
+            Color bg=item.OwnStyle?item.Background:Theme.Background,line=item.OwnStyle?item.Border:Theme.Border;
+            var sizeLabel=dialog.LabelAt(size+"%",240,117,90,35);
+            var radiusLabel=dialog.LabelAt(radius+" px",240,164,90,35);
+            var opacityLabel=dialog.LabelAt(opacity+"%",240,211,90,35);
+            dialog.LabelAt("Width",20,117,150,35);dialog.LabelAt("Corners",20,164,150,35);dialog.LabelAt("Opacity",20,211,150,35);
+            dialog.Pill("−",175,117,54,35,delegate{size=Math.Max(80,size-5);sizeLabel.Text=size+"%";});
+            dialog.Pill("+",342,117,54,35,delegate{size=Math.Min(125,size+5);sizeLabel.Text=size+"%";});
+            dialog.Pill("−",175,164,54,35,delegate{radius=Math.Max(4,radius-1);radiusLabel.Text=radius+" px";});
+            dialog.Pill("+",342,164,54,35,delegate{radius=Math.Min(27,radius+1);radiusLabel.Text=radius+" px";});
+            dialog.Pill("−",175,211,54,35,delegate{opacity=Math.Max(55,opacity-5);opacityLabel.Text=opacity+"%";});
+            dialog.Pill("+",342,211,54,35,delegate{opacity=Math.Min(100,opacity+5);opacityLabel.Text=opacity+"%";});
+            dialog.LabelAt("Background",20,260,150,35);dialog.LabelAt("Border",20,307,150,35);
+            var bgHex=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(bg)};
+            var lineHex=new TextBox{BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,TextAlign=HorizontalAlignment.Center,MaxLength=7,Text=Hex(line)};
+            bgHex.SetBounds(175,267,110,24);lineHex.SetBounds(175,314,110,24);dialog.Controls.Add(bgHex);dialog.Controls.Add(lineHex);
+            Color[] back={Color.FromArgb(9,9,10),Color.FromArgb(35,35,38),Color.FromArgb(35,22,54)};
+            Color[] borders={Color.FromArgb(63,63,63),Color.FromArgb(200,200,200),Color.FromArgb(157,112,248)};
+            for(int n=0;n<3;n++){Color c=back[n],b=borders[n];var a=dialog.Pill("",298+n*54,260,46,35,delegate{bgHex.Text=Hex(c);});a.FillColor=c;a.AccessibleName=Hex(c);var p=dialog.Pill("",298+n*54,307,46,35,delegate{lineHex.Text=Hex(b);});p.FillColor=b;p.AccessibleName=Hex(b);}
+            var message=dialog.LabelAt("",20,351,470,27,true);
+            dialog.Pill("Use island theme",20,393,210,39,delegate{item.OwnStyle=false;item.SizePercent=100;ApplyStyle(item);dialog.Close();});
+            dialog.Pill("Apply",244,393,246,39,delegate{
+                Color nextBg,nextBorder;
+                if(!ParseHex(bgHex.Text,out nextBg)||!ParseHex(lineHex.Text,out nextBorder)||nextBg.GetBrightness()>0.45f){message.Text="Use valid #RRGGBB and a dark background.";return;}
+                int width=(int)Math.Round(item.BaseWidth*size/100.0);
+                if(enabled&&item.Side!=0&&(TotalWidth-item.Width+width)*scale>Screen.PrimaryScreen.Bounds.Width-16){message.Text="Not enough room on the island.";return;}
+                item.OwnStyle=true;item.SizePercent=size;item.Radius=radius;item.Opacity=opacity;item.Background=nextBg;item.Border=nextBorder;ApplyStyle(item);dialog.Close();
+            },true);dialog.ShowDialog();
+        }
+    }
+    private static string Hex(Color c){return String.Format("#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}
+    private static bool ParseHex(string s,out Color color){int n;color=Color.Black;if(s.Length!=7||s[0]!='#'||!Int32.TryParse(s.Substring(1),System.Globalization.NumberStyles.HexNumber,System.Globalization.CultureInfo.InvariantCulture,out n))return false;color=Color.FromArgb(255,(n>>16)&255,(n>>8)&255,n&255);return true;}
+    private void ApplyStyle(DockItem item){
+        if(enabled){NormalizeAttached();if(item.Window!=null&&item.Side==0){var w=item.Window;w.Bounds=Clamp(new Rectangle(w.Left,w.Top,Px(item.Width),Px(Height)),Screen.FromRectangle(w.Bounds).WorkingArea);item.X=w.Left;item.Y=w.Top;w.ApplyTheme();}ShowFloating();host.DockChanged();}Save();
     }
     private static void DrawText(Graphics g,string s,Font f,Color color,RectangleF r){
         using(var b=new SolidBrush(color))using(var format=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap})g.DrawString(s,f,b,r,format);
     }
     private static void Bubble(Graphics g,RectangleF r,Color color){using(var p=Island.Round(r,r.Height/2))using(var b=new SolidBrush(color))g.FillPath(b,p);}
     internal void Draw(Graphics g,DockItem item,RectangleF box){
-        var state=g.Save();g.TranslateTransform(box.X,box.Y);
+        var state=g.Save();g.TranslateTransform(box.X,box.Y);g.ScaleTransform(box.Width/item.BaseWidth,1);
         Color white=Color.FromArgb(240,240,240), muted=Color.FromArgb(165,165,170),chip=Color.FromArgb(39,39,42);
         switch(item.Kind){
-        case DockKind.Start: DrawText(g,"◈",text,white,new RectangleF(0,0,item.Width,Height));break;
+        case DockKind.Start: DrawText(g,"◈",text,white,new RectangleF(0,0,item.BaseWidth,Height));break;
         case DockKind.Apps:
             int count=Math.Min(6,apps.Apps.Count);IntPtr foreground=OpenApps.GetForegroundWindow();
-            if(count==0)DrawText(g,"No open apps",tiny,muted,new RectangleF(4,0,item.Width-8,Height));
+            if(count==0)DrawText(g,"No open apps",tiny,muted,new RectangleF(4,0,item.BaseWidth-8,Height));
             for(int i=0;i<count;i++){
                 var app=apps.Apps[i];float x=9+i*40;bool active=app.Windows.Exists(v=>v.Handle==foreground);
                 if(active)Bubble(g,new RectangleF(x,7,36,39),chip);
@@ -237,11 +283,11 @@ internal sealed class DockManager : IDisposable {
         case DockKind.Sound:
             for(int i=0;i<3;i++){float x=6+38*i;Bubble(g,new RectangleF(x,10,35,34),chip);DrawText(g,new[]{"−","♪","+"}[i],text,white,new RectangleF(x,10,35,34));}break;
         case DockKind.Network:
-            DrawText(g,network?"● Link":"○ No link",tiny,network?white:muted,new RectangleF(0,0,item.Width,Height));break;
+            DrawText(g,network?"● Link":"○ No link",tiny,network?white:muted,new RectangleF(0,0,item.BaseWidth,Height));break;
         case DockKind.Power:
-            DrawText(g,battery<0?"—":(charging?"⚡ ":"")+battery+"%",text,white,new RectangleF(0,0,item.Width,Height));break;
+            DrawText(g,battery<0?"—":(charging?"⚡ ":"")+battery+"%",text,white,new RectangleF(0,0,item.BaseWidth,Height));break;
         case DockKind.Clock:
-            DrawText(g,DateTime.Now.ToString("HH:mm"),text,white,new RectangleF(0,5,item.Width,25));DrawText(g,DateTime.Now.ToString("dd MMM"),tiny,muted,new RectangleF(0,28,item.Width,20));break;
+            DrawText(g,DateTime.Now.ToString("HH:mm"),text,white,new RectangleF(0,5,item.BaseWidth,25));DrawText(g,DateTime.Now.ToString("dd MMM"),tiny,muted,new RectangleF(0,28,item.BaseWidth,20));break;
         }
         g.Restore(state);
     }
@@ -249,6 +295,7 @@ internal sealed class DockManager : IDisposable {
     static void Key(byte key){keybd_event(key,0,0,UIntPtr.Zero);keybd_event(key,0,2,UIntPtr.Zero);}
     static void Open(string uri){try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}catch{}}
     internal void Click(DockItem m,float x){
+        x=x*m.BaseWidth/m.Width;
         switch(m.Kind){
         case DockKind.Start:Key(0x5B);break;
         case DockKind.Apps:
@@ -289,12 +336,13 @@ internal sealed class DockFloat:Form {
         Size=new Size((int)Math.Round(item.Width*manager.Scale),(int)Math.Round(DockManager.Height*manager.Scale));
     }
     protected override bool ShowWithoutActivation{get{return true;}}
-    internal void ApplyTheme(){Opacity=manager.Theme.Opacity/100.0;Invalidate();}
-    protected override void OnResize(EventArgs e){base.OnResize(e);if(Width<3||Height<3)return;using(var path=Island.Round(new RectangleF(0,0,Width,Height),Height/2f)){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
+    internal void ApplyTheme(){Opacity=(item.OwnStyle?item.Opacity:manager.Theme.Opacity)/100.0;UpdateShape();Invalidate();}
+    protected override void OnResize(EventArgs e){base.OnResize(e);UpdateShape();}
+    private void UpdateShape(){if(Width<3||Height<3||manager==null||item==null)return;using(var path=Island.Round(new RectangleF(0,0,Width,Height),(item.OwnStyle?item.Radius:27)*manager.Scale)){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.ScaleTransform(manager.Scale,manager.Scale);
-        using(var path=Island.Round(new RectangleF(0.5f,0.5f,item.Width-1,DockManager.Height-1),DockManager.Height/2f))
-        using(var b=new SolidBrush(manager.Theme.Background))using(var p=new Pen(manager.Theme.Border)){g.FillPath(b,path);g.DrawPath(p,path);}
+        using(var path=Island.Round(new RectangleF(0.5f,0.5f,item.Width-1,DockManager.Height-1),item.OwnStyle?item.Radius:27))
+        using(var b=new SolidBrush(item.OwnStyle?item.Background:manager.Theme.Background))using(var p=new Pen(item.OwnStyle?item.Border:manager.Theme.Border)){g.FillPath(b,path);g.DrawPath(p,path);}
         manager.Draw(g,item,new RectangleF(0,0,item.Width,DockManager.Height));
     }
     protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button!=MouseButtons.Left)return;CancelSnap();held=true;drag=false;pressed=System.Windows.Forms.Cursor.Position;grab=e.Location;Capture=true;}
