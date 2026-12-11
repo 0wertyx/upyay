@@ -148,6 +148,12 @@ namespace VioletOS {
             if(offer==null||offer.RunId!=12||offer.RunNumber!=20||UpdateFeed.SelectRun(feed,20)!=null)return 69;
             if(UpdateFeed.ArtifactId("{\"artifacts\":[{\"id\":1,\"name\":\"upyay-windows-x64\",\"size_in_bytes\":12,\"expired\":true},{\"id\":2,\"name\":\"upyay-windows-x64\",\"size_in_bytes\":12,\"expired\":false}]}")!=2)return 70;
             if(UpdateFeed.SelectRun("invalid",0)!=null||UpdateFeed.ArtifactId("{}")!=0)return 71;
+            var fullIsland=new Rectangle(460,8,1000,54);
+            var hiddenIsland=IslandReveal.Frame(fullIsland,0,0);
+            var halfIsland=IslandReveal.Frame(fullIsland,0,.5);
+            if(IslandReveal.Frame(fullIsland,0,1)!=fullIsland||hiddenIsland.Bottom>=0)return 72;
+            if(halfIsland.Width>=fullIsland.Width||halfIsland.Height>=fullIsland.Height||halfIsland.Width<=hiddenIsland.Width||Math.Abs((halfIsland.Left+halfIsland.Width/2)-(fullIsland.Left+fullIsland.Width/2))>1)return 73;
+            if(IslandReveal.Frame(new Rectangle(-1200,108,700,252),100,0).Bottom>=100)return 74;
             return 0;
         }
         [STAThread] static int Main(string[] args) {

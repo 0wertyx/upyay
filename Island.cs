@@ -103,6 +103,9 @@ internal sealed class Island : Form
     private int CoreOffset {get{return modules==null?0:modules.LeftWidth;}}
     private int CompositeWidth {get{return modules==null?LogicalWidth:modules.TotalWidth;}}
     private float PanelRadius {get{return appearance.Glass&&!appearance.NativeAcrylic?MiniHeight/2f:appearance.Radius;}}
+    private float LogicalHeight{get{return (float)(MiniHeight+(ExpandedHeight-MiniHeight)*growth);}}
+    private float VisualScaleX{get{return Math.Max(.01f,Width/(float)CompositeWidth);}}
+    private float VisualScaleY{get{return Math.Max(.01f,Height/LogicalHeight);}}
     internal AppearanceSettings DockTheme {get{return appearance;}}
     private VioletOS.Desktop workspace;
     private TranslatorWindow translator;
@@ -151,10 +154,10 @@ internal sealed class Island : Form
         };
         MouseDown += delegate(object s,MouseEventArgs e) {
             if(e.Button!=MouseButtons.Left)return;
-            pressedModule=modules.HitAttached(new PointF(e.X/scale,e.Y/scale));
+            pressedModule=modules.HitAttached(new PointF(e.X/VisualScaleX,e.Y/VisualScaleY));
             if(pressedModule!=null){
                 var r=modules.AttachedRect(pressedModule);
-                modulePressed=System.Windows.Forms.Cursor.Position;moduleGrab=new Point((int)(e.X-r.X*scale),e.Y);
+                modulePressed=System.Windows.Forms.Cursor.Position;moduleGrab=new Point((int)((e.X/VisualScaleX-r.X)*scale),(int)(e.Y/VisualScaleY*scale));
                 moduleDragging=false;Capture=true;
             }
         };
@@ -167,7 +170,7 @@ internal sealed class Island : Form
                 if(moduleDragging)modules.Move(pressedModule,now,moduleGrab);
                 return;
             }
-            modules.HoverAttached(new PointF(e.X/scale,e.Y/scale)); SetHovered(HitAction(e.Location)); if(!frames.Running) TickFrame();
+            modules.HoverAttached(new PointF(e.X/VisualScaleX,e.Y/VisualScaleY)); SetHovered(HitAction(e.Location)); if(!frames.Running) TickFrame();
         };
         MouseLeave += delegate { modules.ClearHover(null); SetHovered(-1); if(!frames.Running) TickFrame(); };
         MouseCaptureChanged+=delegate{if(pressedModule!=null&&!Capture){var item=pressedModule;pressedModule=null;if(moduleDragging)modules.CancelDrag(item);moduleDragging=false;}};
@@ -175,15 +178,15 @@ internal sealed class Island : Form
             if(e.Button==MouseButtons.Left && pressedModule!=null){
                 var item=pressedModule;pressedModule=null;Capture=false;
                 if(moduleDragging)modules.Drop(item,System.Windows.Forms.Cursor.Position);
-                else modules.Click(item,e.X/scale-modules.AttachedRect(item).X);
+                else modules.Click(item,e.X/VisualScaleX-modules.AttachedRect(item).X);
                 moduleDragging=false;return;
             }
             if(e.Button == MouseButtons.Left) {
                 int action=HitAction(e.Location);
-                if(action>=0) InvokeMedia(action); else {float x=e.X/scale-CoreOffset,y=e.Y/scale;if(expanded&&growth>.91&&y>=204&&y<=245){int tool=(int)((x-20)/104);if(x>=20&&x<328&&tool>=0&&tool<3)LaunchTool(tool);}else if(x>=0&&x<49&&y<54)ShowAppearance();else if(x>=49&&x<134&&y<54)ShowQuick(modules.Attached(DockKind.Clock)?DockKind.Start:DockKind.Clock,CoreAnchor(49,85),appearance);else if(x>=232&&x<310&&y<54)ShowQuick(DockKind.Power,CoreAnchor(232,78),appearance);else Toggle();}
+                if(action>=0) InvokeMedia(action); else {float x=e.X/VisualScaleX-CoreOffset,y=e.Y/VisualScaleY;if(expanded&&growth>.91&&y>=204&&y<=245){int tool=(int)((x-20)/104);if(x>=20&&x<328&&tool>=0&&tool<3)LaunchTool(tool);}else if(x>=0&&x<49&&y<54)ShowAppearance();else if(x>=49&&x<134&&y<54)ShowQuick(modules.Attached(DockKind.Clock)?DockKind.Start:DockKind.Clock,CoreAnchor(49,85),appearance);else if(x>=232&&x<310&&y<54)ShowQuick(DockKind.Power,CoreAnchor(232,78),appearance);else Toggle();}
             }
             else if(e.Button == MouseButtons.Right){
-                var item=modules.HitAttached(new PointF(e.X/scale,e.Y/scale));
+                var item=modules.HitAttached(new PointF(e.X/VisualScaleX,e.Y/VisualScaleY));
                 if(item!=null)modules.Menu(item,System.Windows.Forms.Cursor.Position);else ShowMenu(System.Windows.Forms.Cursor.Position);
             }
         };
@@ -218,7 +221,7 @@ internal sealed class Island : Form
         if(availableUpdate==null||shuttingDown||fullscreen)return;
         if(updatePanel!=null&&!updatePanel.IsDisposed){updatePanel.Activate();return;}
         var work=Screen.PrimaryScreen.WorkingArea;
-        Rectangle anchor=Visible?new Rectangle(Left,Top,Width,(int)Math.Round(MiniHeight*scale)):new Rectangle(work.Left+work.Width/2,work.Top+6,1,1);
+        Rectangle anchor=Visible?new Rectangle(Left,Top,Width,(int)Math.Round(MiniHeight*VisualScaleY)):new Rectangle(work.Left+work.Width/2,work.Top+6,1,1);
         var panel=new UpdatePanel(availableUpdate,new Point(anchor.Left+anchor.Width/2,anchor.Top));
         panel.Attach(anchor,appearance);updatePanel=panel;lastOfferedUpdate=availableUpdate.RunNumber;
         panel.FormClosed+=delegate{if(updatePanel==panel)updatePanel=null;};panel.Show();
@@ -261,7 +264,8 @@ internal sealed class Island : Form
         if(tool==1){if(!QuickLaunch.Launch("wt.exe"))QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"cmd.exe"));return;}
         if(tool==2)QuickLaunch.Launch(System.IO.Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe"),true);
     }
-    private Rectangle CoreAnchor(int x,int w){return new Rectangle(Left+(int)Math.Round((CoreOffset+x)*scale),Top,(int)Math.Round(w*scale),(int)Math.Round(MiniHeight*scale));}
+    internal Rectangle DockAnchor(RectangleF r){return new Rectangle(Left+(int)Math.Round(r.X*VisualScaleX),Top+(int)Math.Round(r.Y*VisualScaleY),Math.Max(1,(int)Math.Round(r.Width*VisualScaleX)),Math.Max(1,(int)Math.Round(r.Height*VisualScaleY)));}
+    private Rectangle CoreAnchor(int x,int w){return DockAnchor(new RectangleF(CoreOffset+x,0,w,MiniHeight));}
     internal void ShowQuick(DockKind kind){Point point=Cursor.Position;ShowQuick(kind,new Rectangle(point.X,point.Y,1,1),appearance);}
     internal void ShowQuick(DockKind kind,Rectangle anchor,AppearanceSettings theme){
         if(shuttingDown)return;
@@ -356,6 +360,7 @@ internal sealed class Island : Form
     private void ApplyAppearance(AppearanceSettings value)
     {
         appearance=value;
+        nativeTaskbar.SetTheme(appearance.Border);
         ApplyGlass();
         edgeHide=value.AutoHide;
         manuallyHidden=false;
@@ -376,8 +381,8 @@ internal sealed class Island : Form
     protected override void OnPaintBackground(PaintEventArgs e){if(glass==null||!glass.Active)base.OnPaintBackground(e);}
     private void SyncGlass(){
         if(glass==null||!glass.Active)return;
-        Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*scale),(int)Math.Round(LogicalWidth*scale),(int)Math.Round(MiniHeight*scale),appearance.NativeAcrylic?(int)Math.Round(10*scale):0,out header,out body);
-        glass.Sync(header,body,PanelRadius*scale);
+        Rectangle header,body;GlassGeometry.Split(Bounds,(int)Math.Round(CoreOffset*VisualScaleX),(int)Math.Round(LogicalWidth*VisualScaleX),(int)Math.Round(MiniHeight*VisualScaleY),appearance.NativeAcrylic?(int)Math.Round(10*VisualScaleY):0,out header,out body);
+        glass.Sync(header,body,PanelRadius*Math.Min(VisualScaleX,VisualScaleY));
     }
     private void RenderGlass(){if(glass==null||!glass.Active)return;glass.Present(delegate(Graphics g){PaintIsland(g,true,glass.Native);});SyncGlass();}
     protected override void OnInvalidated(InvalidateEventArgs e){base.OnInvalidated(e);if(glass!=null)glass.Queue(RenderGlass);}
@@ -435,7 +440,7 @@ internal sealed class Island : Form
     {
         if(!expanded || growth<0.91) return -1;
         for(int i=0;i<MediaKeys.Length;i++)
-            if(ActionRect(i).Contains(point.X/scale-CoreOffset,point.Y/scale)) return i;
+            if(ActionRect(i).Contains(point.X/VisualScaleX-CoreOffset,point.Y/VisualScaleY)) return i;
         return -1;
     }
     private void SetHovered(int index)
@@ -477,13 +482,12 @@ internal sealed class Island : Form
         int center = IslandCenter(screen);
         bool overX = Math.Abs(p.X-center)<=half+8;
         bool atEdge = overX && p.Y>=screen.Top && p.Y<=screen.Top+Math.Max(3,(int)(4*scale));
-        bool overIsland = reveal>0.05 && overX && p.Y>=screen.Top &&
-            p.Y<=screen.Top+(int)((MiniHeight+(ExpandedHeight-MiniHeight)*growth+12)*scale);
+        bool overIsland = Visible&&reveal>0.05&&Bounds.Contains(p);
         if(atEdge || overIsland || popup!=null || OpeningPanel || modules.Dragging) hoverUntil=now+700;
         bool show = !manuallyHidden && !fullscreen && (!edgeHide || now<hoverUntil);
         if((popup!=null || OpeningPanel || modules.Dragging) && !manuallyHidden) show=true;
         double oldR=reveal, oldG=growth;
-        reveal=slide.Step(show?1:0,now,show?480:420);
+        reveal=slide.Step(show?1:0,now,show?330:280);
         growth=stretch.Step(expanded?1:0,now,420);
         bool moving=reveal!=oldR || growth!=oldG;
         bool glowMoving=false;
@@ -512,10 +516,10 @@ internal sealed class Island : Form
     {
         Rectangle screen = Screen.PrimaryScreen.Bounds;
         int w=(int)Math.Round(CompositeWidth*scale);
-        int h=(int)Math.Round((MiniHeight+(ExpandedHeight-MiniHeight)*growth)*scale);
-        int y=screen.Top+(int)Math.Round((8*scale)*reveal-(h+3)*(1-reveal));
-        Rectangle next=new Rectangle(CompositeLeft(screen,CompositeWidth,CoreOffset),y,w,h);
-        bool resized=Width!=w || Height!=h;
+        int h=(int)Math.Round(LogicalHeight*scale);
+        Rectangle full=new Rectangle(CompositeLeft(screen,CompositeWidth,CoreOffset),screen.Top+(int)Math.Round(8*scale),w,h);
+        Rectangle next=IslandReveal.Frame(full,screen.Top,reveal);
+        bool resized=Size!=next.Size;
         if(Bounds!=next) Bounds=next;
         if(resized || (glass!=null&&glass.Active?Region!=null:Region==null))UpdateShape();
     }
@@ -525,9 +529,9 @@ internal sealed class Island : Form
         // A layered window already uses pixel alpha for visual shape and mouse hit testing.
         // SetWindowRgn is a binary mask and discards the smooth edge pixels.
         if(glass!=null&&glass.Active){if(previous!=null){Region=null;previous.Dispose();}return;}
-        using(var path=FusionShape(CompositeWidth,Height/scale,CoreOffset,PanelRadius))
+        using(var path=FusionShape(CompositeWidth,LogicalHeight,CoreOffset,PanelRadius))
         using(var matrix=new Matrix()){
-            matrix.Scale(scale,scale);path.Transform(matrix);Region=new Region(path);
+            matrix.Scale(VisualScaleX,VisualScaleY);path.Transform(matrix);Region=new Region(path);
         }
         if(previous!=null)previous.Dispose();
     }
@@ -632,11 +636,11 @@ internal sealed class Island : Form
         base.OnPaint(e);PaintIsland(e.Graphics,false,false);
     }
     private void PaintIsland(Graphics g,bool layered,bool native){
-        g.ScaleTransform(scale,scale);
+        g.ScaleTransform(VisualScaleX,VisualScaleY);
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        float h=Height/scale;
+        float h=LogicalHeight;
         using(var p=FusionShape(CompositeWidth,h,CoreOffset,PanelRadius)){
             if(layered&&!appearance.NativeAcrylic)GlassSurface.Paint(g,p,new RectangleF(0,0,CompositeWidth,h),appearance.Background,appearance.Border,appearance.Opacity,native);
             else{

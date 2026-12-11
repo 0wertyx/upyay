@@ -534,7 +534,7 @@ internal sealed class DockManager : IDisposable {
     [DllImport("user32.dll")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
     static void Key(byte key){keybd_event(key,0,0,UIntPtr.Zero);keybd_event(key,0,2,UIntPtr.Zero);}
     static void Open(string uri){try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}catch{}}
-    Rectangle MenuAnchor(DockItem item){if(item.Side==0&&item.Window!=null&&!item.Window.IsDisposed)return item.Window.Bounds;var r=AttachedRect(item);return new Rectangle(host.Left+(int)Math.Round(r.X*scale),host.Top+(int)Math.Round(r.Y*scale),(int)Math.Round(r.Width*scale),(int)Math.Round(r.Height*scale));}
+    Rectangle MenuAnchor(DockItem item){if(item.Side==0&&item.Window!=null&&!item.Window.IsDisposed)return item.Window.Bounds;var r=AttachedRect(item);return host.DockAnchor(r);}
     AppearanceSettings MenuTheme(DockItem item){var skin=(item.Side==0?Theme:host.DockTheme).Copy();if(item.Side==0&&item.OwnStyle){skin.Background=item.Background;skin.Border=item.Border;skin.Opacity=item.Opacity;skin.Radius=item.Radius;}return skin;}
     internal void Click(DockItem m,float x){
         float rawX=x;x=x*m.BaseWidth/m.Width;

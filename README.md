@@ -61,3 +61,5 @@ The duplicate split dock has been removed. Right-click the tray icon or top isla
 ## Update notifications
 
 CI builds embed the GitHub workflow run number. upyay checks public metadata for successful main-branch push builds every 15 minutes (first check shortly after launch), without a GitHub token. A new valid artifact appears in an animated top-edge update panel; **Download from GitHub** opens the official artifact download in your browser. GitHub requires sign-in for Actions artifact downloads. Review the build and replace the executable manually after closing upyay. No unsigned update is silently executed or installed. Use **Check for updates** in Quick Actions for a manual check.
+
+Top-panel reveal now contracts its real window and glass geometry towards its own center while easing into the top edge (330 ms reveal, 280 ms dismissal). The same coordinate transform is used for painting and click targets. Native taskbar capsules use the identical optical highlight renderer and top-panel rim color; the underlying system material remains controlled by Explorer.
