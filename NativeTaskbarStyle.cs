@@ -59,6 +59,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
     Sample current;
     bool enabled,disposed,announced,fullscreen;
     NativeTaskbarRim rim;
+    Color rimColor=Color.FromArgb(63,63,63);
     long next;
     readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
     internal bool Enabled{get{return enabled;}}
@@ -210,7 +211,8 @@ internal sealed class NativeTaskbarStyle : IDisposable {
         }catch{return false;}
     }
     void HideRim(){if(rim!=null){rim.Dispose();rim=null;}}
-    void UpdateRim(){if(fullscreen||current==null||!enabled){HideRim();return;}if(rim==null)rim=new NativeTaskbarRim();rim.Display(current.Bar,current.Regions);}
+    void UpdateRim(){if(fullscreen||current==null||!enabled){HideRim();return;}if(rim==null)rim=new NativeTaskbarRim();rim.Display(current.Bar,current.Regions,rimColor);}
+    internal void SetTheme(Color color){if(rimColor==color)return;rimColor=color;UpdateRim();}
     internal void SetFullscreen(bool value){fullscreen=value;UpdateRim();}
     void Restore(){
         HideRim();if(current==null)return;
@@ -271,6 +273,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
 internal sealed class NativeTaskbarRim : Form {
     GlassLayer layer;
     List<Rectangle> outlines;
+    Color rimColor;
     bool failed;
     internal NativeTaskbarRim(){
         FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
@@ -278,8 +281,8 @@ internal sealed class NativeTaskbarRim : Form {
     }
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x20|0x80|0x08000000;return p;}}
-    internal void Display(Rectangle bar,List<Rectangle> regions){
-        if(failed)return;outlines=new List<Rectangle>(regions);Bounds=bar;
+    internal void Display(Rectangle bar,List<Rectangle> regions,Color color){
+        if(failed)return;rimColor=color;outlines=new List<Rectangle>(regions);Bounds=bar;
         if(layer==null){layer=new GlassLayer(this,delegate{});layer.Configure(true,100,false,false);}
         if(!Visible)Show();
         Render();
@@ -293,14 +296,7 @@ internal sealed class NativeTaskbarRim : Form {
                 var rect=new RectangleF(r.X+1.0f,r.Y+1.0f,r.Width-2f,r.Height-2f);
                 if(rect.Width<4||rect.Height<4)continue;
                 using(var path=Island.Round(rect,rect.Height/2f))
-                using(var b=new LinearGradientBrush(rect,Color.Transparent,Color.Transparent,90f)){
-                    b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.16f,.48f,.80f,1f},Colors=new[]{Color.FromArgb(180,255,255,255),Color.FromArgb(85,255,255,255),Color.FromArgb(24,255,255,255),Color.FromArgb(45,255,255,255),Color.FromArgb(115,255,255,255)}};
-                    using(var p=new Pen(b,1.3f){LineJoin=LineJoin.Round})g.DrawPath(p,path);
-                }
-                var inner=RectangleF.Inflate(rect,-1.7f,-1.7f);
-                if(inner.Width>4&&inner.Height>4)
-                    using(var p=Island.Round(inner,inner.Height/2f))
-                    using(var pen=new Pen(Color.FromArgb(35,255,255,255),.75f))g.DrawPath(pen,p);
+                    GlassSurface.PaintOptics(g,path,rect,rimColor);
             }
         });
     }

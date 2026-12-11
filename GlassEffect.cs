@@ -65,6 +65,12 @@ internal static class GlassSurface {
         int top=native?Math.Max(55,(int)(96*opacity/100f)):Math.Min(218,opacity*220/100);
         int bottom=native?Math.Max(top,(int)(126*opacity/100f)):Math.Min(232,top+14);
         using(var b=new LinearGradientBrush(rect,Color.FromArgb(top,background),Color.FromArgb(bottom,ControlPaint.Dark(background,.12f)),90f))g.FillPath(b,shape);
+        PaintOptics(g,shape,rect,rim);
+        g.Restore(state);
+    }
+    internal static void PaintOptics(Graphics g,GraphicsPath shape,RectangleF rect,Color rim){
+        if(rect.Width<3||rect.Height<3)return;
+        var state=g.Save();g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         // Gentle top reflection; the material stays transparent and the icons remain opaque.
         using(var b=new LinearGradientBrush(rect,Color.Transparent,Color.Transparent,90f)){
             b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.12f,.42f,1f},Colors=new[]{Color.FromArgb(25,255,255,255),Color.FromArgb(8,255,255,255),Color.Transparent,Color.Transparent}};

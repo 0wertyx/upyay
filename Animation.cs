@@ -147,3 +147,18 @@ internal static class UiMotion {
         scratch.Clear();if(jobs.Count==0&&pump!=null)pump.Stop();
     }
 }
+
+
+// The floating island contracts about its own center while easing into the screen edge.
+// Geometry is pure so animation, hit-testing and glass bounds agree at any DPI.
+internal static class IslandReveal {
+    internal static Rectangle Frame(Rectangle full,int screenTop,double amount){
+        amount=Math.Max(0,Math.Min(1,amount));
+        if(amount>=1)return full;
+        double factor=.24+.76*amount;
+        int w=Math.Max(3,(int)Math.Round(full.Width*factor)),h=Math.Max(3,(int)Math.Round(full.Height*factor));
+        int gap=full.Top-screenTop;
+        int y=screenTop+(int)Math.Round(gap*amount-(h+3)*Math.Pow(1-amount,1.7));
+        return new Rectangle(full.Left+(full.Width-w)/2,y,w,h);
+    }
+}
