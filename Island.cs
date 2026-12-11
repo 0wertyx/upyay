@@ -92,6 +92,11 @@ internal sealed class Island : Form
     private bool OpeningPanel {get{return settingsOpen||quickPanel!=null||(translator!=null&&!translator.IsDisposed&&translator.Visible)||(typer!=null&&!typer.IsDisposed&&typer.Visible);}}
     private readonly DockManager modules;
     private readonly NativeTaskbarStyle nativeTaskbar=new NativeTaskbarStyle();
+    private Task<UpdateCheckResult> updateCheck;
+    private UpdateOffer availableUpdate;
+    private UpdatePanel updatePanel;
+    private long nextUpdateCheck=5000,lastOfferedUpdate;
+    private bool manualUpdateCheck;
     private DockItem pressedModule;
     private Point modulePressed, moduleGrab;
     private bool moduleDragging;
@@ -195,6 +200,29 @@ internal sealed class Island : Form
         timer.Start();
     }
     protected override bool ShowWithoutActivation { get { return true; } }
+    private void CheckForUpdates(){
+        if(availableUpdate!=null){ShowUpdate();return;}
+        manualUpdateCheck=true;if(updateCheck==null)nextUpdateCheck=0;TickUpdates(clock.ElapsedMilliseconds);
+    }
+    private void TickUpdates(long now){
+        if(updateCheck!=null&&updateCheck.IsCompleted){
+            var result=updateCheck.Status==TaskStatus.RanToCompletion?updateCheck.Result:new UpdateCheckResult{Error="Update check failed."};updateCheck=null;
+            if(result.Offer!=null)availableUpdate=result.Offer;
+            if(manualUpdateCheck){manualUpdateCheck=false;if(result.Offer==null&&availableUpdate==null)PillNotice.Show("upyay · Updates",result.Error??"You are on the latest successful build (#"+BuildInfo.RunNumber+").");}
+        }
+        if(updateCheck==null&&now>=nextUpdateCheck){nextUpdateCheck=now+15*60*1000;updateCheck=Task.Run(()=>UpdateFeed.Check());}
+        if(availableUpdate!=null&&availableUpdate.RunNumber>lastOfferedUpdate&&!fullscreen&&!manuallyHidden&&!OpeningPanel&&popup==null)ShowUpdate();
+        if(fullscreen&&updatePanel!=null&&!updatePanel.IsDisposed)updatePanel.Close();
+    }
+    private void ShowUpdate(){
+        if(availableUpdate==null||shuttingDown||fullscreen)return;
+        if(updatePanel!=null&&!updatePanel.IsDisposed){updatePanel.Activate();return;}
+        var work=Screen.PrimaryScreen.WorkingArea;
+        Rectangle anchor=Visible?new Rectangle(Left,Top,Width,(int)Math.Round(MiniHeight*scale)):new Rectangle(work.Left+work.Width/2,work.Top+6,1,1);
+        var panel=new UpdatePanel(availableUpdate,new Point(anchor.Left+anchor.Width/2,anchor.Top));
+        panel.Attach(anchor,appearance);updatePanel=panel;lastOfferedUpdate=availableUpdate.RunNumber;
+        panel.FormClosed+=delegate{if(updatePanel==panel)updatePanel=null;};panel.Show();
+    }
     private void Toggle() { expanded = !expanded; hoverUntil = clock.ElapsedMilliseconds + 500; if(!frames.Running) TickFrame(); }
     private void ShowMenu(Point anchor)
     {
@@ -203,6 +231,7 @@ internal sealed class Island : Form
         popup.Add("Control center", false, ShowAppearance);
         popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
         popup.Add("Native taskbar style (experimental)",nativeTaskbar.Enabled,nativeTaskbar.Toggle);
+        popup.Add(availableUpdate!=null?"Update available · #"+availableUpdate.RunNumber:"Check for updates",availableUpdate!=null,CheckForUpdates);
         popup.Add("Translator · Ctrl+Alt+T",false,ShowTranslator);
         popup.Add("Live Typer / T9 · Ctrl+Alt+Y",false,ShowTyper);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
@@ -431,7 +460,7 @@ internal sealed class Island : Form
         double dt = Math.Max(1,Math.Min(100,now-lastFrame));
         lastFrame = now;
         if(clockState.Expired()){System.Media.SystemSounds.Asterisk.Play();tray.ShowBalloonTip(3500,"upyay timer","Time is up.",ToolTipIcon.Info);}
-        if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();nativeTaskbar.Tick();refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
+        if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();nativeTaskbar.Tick();TickUpdates(now);refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
         if(now-lastFullscreenCheck>=150) {
             bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous)modules.SetFullscreen(fullscreen);
             IntPtr fg=GetForegroundWindow();
@@ -645,6 +674,7 @@ internal sealed class Island : Form
             if(glass!=null){glass.Dispose();glass=null;}
             if(popup!=null) { popup.Close(); popup=null; }
             if(quickPanel!=null){quickPanel.Close();quickPanel=null;}
+            if(updatePanel!=null){updatePanel.Close();updatePanel=null;}
             nativeTaskbar.Dispose();
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
