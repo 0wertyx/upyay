@@ -81,10 +81,17 @@ namespace VioletOS {
             if(restored.Read(new[]{"dock","bad"})||restored.Serialize()!=profile.Serialize())return 31;
             var monitor=new Rectangle(-1920,0,1920,1080);
             if(DockEdgeLayout.RowStart(monitor,600,8,0)!=-1912||DockEdgeLayout.RowStart(monitor,600,8,1)!=-1260||DockEdgeLayout.RowStart(monitor,600,8,2)!=-608)return 32;
-            if(TranslationService.ParseOllama("{\"message\":{\"content\":\"Привет\"}}")!="Привет")return 33;
-            if(TranslationService.ParseOllama("{\"message\":{\"content\":\"<think>reason</think>Bonjour\"}}")!="Bonjour")return 34;
-            if(TranslationService.ParseOnline("{\"responseStatus\":200,\"responseData\":{\"translatedText\":\"A &amp; B\"}}")!="A & B")return 35;
-            if(new DockItem(DockKind.Translator).Width!=60)return 36;
+            if(TranslationService.ParseOnline("{\"responseStatus\":200,\"responseData\":{\"translatedText\":\"A &amp; B\"}}")!="A & B")return 33;
+            if(TranslationService.Detect("Привет, как дела?")!="ru"||TranslationService.Detect("Дякую, це добре")!="uk"||TranslationService.Detect("Dzień dobry, jak się masz?")!="pl"||TranslationService.Detect("Hello, how are you?")!="en")return 34;
+            string longText=new string('Я',450)+" 😀 "+new string('a',1000);
+            var chunks=TranslationService.Chunks(longText);
+            if(String.Join("",chunks)!=longText)return 35;
+            foreach(string chunk in chunks)if(System.Text.Encoding.UTF8.GetByteCount(chunk)>500)return 36;
+            var above=SelectionPopup.Position(new Rectangle(200,350,240,70),new Size(430,160),new Rectangle(0,0,1920,1080));
+            if(above.Left!=200||above.Bottom!=341)return 37;
+            var below=SelectionPopup.Position(new Rectangle(1800,20,110,40),new Size(430,160),new Rectangle(0,0,1920,1080));
+            if(below.Right!=1920||below.Top!=69)return 38;
+            if(new DockItem(DockKind.Translator).Width!=60)return 39;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
