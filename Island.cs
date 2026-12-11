@@ -89,6 +89,7 @@ internal sealed class Island : Form
     private readonly ClockState clockState=new ClockState();
     private bool OpeningPanel {get{return settingsOpen||quickPanel!=null||(translator!=null&&!translator.IsDisposed&&translator.Visible)||(typer!=null&&!typer.IsDisposed&&typer.Visible);}}
     private readonly DockManager modules;
+    private readonly SplitDock splitDock;
     private DockItem pressedModule;
     private Point modulePressed, moduleGrab;
     private bool moduleDragging;
@@ -96,6 +97,7 @@ internal sealed class Island : Form
     private int CompositeWidth {get{return modules==null?LogicalWidth:modules.TotalWidth;}}
     private float PanelRadius {get{return appearance.Glass&&!appearance.NativeAcrylic?MiniHeight/2f:appearance.Radius;}}
     internal AppearanceSettings DockTheme {get{return appearance;}}
+    internal void RefreshSplitTheme(){if(splitDock!=null)splitDock.UpdateTheme();}
     private VioletOS.Desktop workspace;
     private TranslatorWindow translator;
     private LiveSelectController liveSelect;
@@ -130,7 +132,8 @@ internal sealed class Island : Form
         tray.Visible = true;
         frames=new FramePump(this,TickFrame);
         modules=new DockManager(this,scale);
-        Shown+=delegate{modules.Start();};
+        splitDock=new SplitDock(this,modules,scale);
+        Shown+=delegate{modules.Start();splitDock.Start();};
         refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen);
         tray.MouseUp += delegate(object s, MouseEventArgs e) {
             if(e.Button==MouseButtons.Right) ShowMenu(System.Windows.Forms.Cursor.Position);
@@ -199,6 +202,7 @@ internal sealed class Island : Form
         popup = new IslandMenu(scale, ownedIcon);
         popup.Add("Control center", false, ShowAppearance);
         popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
+        popup.Add("Split bottom dock",splitDock.Enabled,splitDock.Toggle);
         popup.Add("Translator · Ctrl+Alt+T",false,ShowTranslator);
         popup.Add("Live Typer / T9 · Ctrl+Alt+Y",false,ShowTyper);
         popup.Add(expanded ? "Collapse" : "Expand", false, delegate {
@@ -208,9 +212,9 @@ internal sealed class Island : Form
             edgeHide = !edgeHide; appearance.AutoHide=edgeHide; if(!appearance.Save()) PillNotice.Show("Settings","Could not save your panel preferences."); manuallyHidden = false;
             hoverUntil = clock.ElapsedMilliseconds + 800;
         });
-        popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; modules.ApplyTopMost(TopMost); SyncGlass(); });
+        popup.Add("Always on top", TopMost, delegate { TopMost = !TopMost; modules.ApplyTopMost(TopMost); splitDock.ApplyTopMost(TopMost); SyncGlass(); });
         popup.Add("Workspace", false, ShowWorkspace);
-        popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; if(!fullscreenHide)modules.SetFullscreen(false); });
+        popup.Add("Hide in fullscreen", fullscreenHide, delegate { fullscreenHide = !fullscreenHide; fullscreen = false; if(!fullscreenHide){modules.SetFullscreen(false);splitDock.SetFullscreen(false);} });
         popup.Add(manuallyHidden ? "Show island" : "Hide until tray click", false, delegate {
             manuallyHidden = !manuallyHidden;
             if(!manuallyHidden) hoverUntil = clock.ElapsedMilliseconds + 1600;
@@ -427,14 +431,14 @@ internal sealed class Island : Form
         double dt = Math.Max(1,Math.Min(100,now-lastFrame));
         lastFrame = now;
         if(clockState.Expired()){System.Media.SystemSounds.Asterisk.Play();tray.ShowBalloonTip(3500,"upyay timer","Time is up.",ToolTipIcon.Info);}
-        if(now-lastSample>=1000) { ReadStats(); if(!fullscreen)modules.Refresh();refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
+        if(now-lastSample>=1000) { ReadStats(); if(!fullscreen){modules.Refresh();splitDock.Refresh();}refreshRate=DisplayCadence.RefreshRate(Screen.PrimaryScreen); lastSample=now; if(Visible) { LayoutFrame(); Invalidate(); } }
         if(now-lastFullscreenCheck>=150) {
-            bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous)modules.SetFullscreen(fullscreen);
+            bool previous=fullscreen;fullscreen=fullscreenHide && IsFullscreen(); if(fullscreen!=previous){modules.SetFullscreen(fullscreen);splitDock.SetFullscreen(fullscreen);}
             IntPtr fg=GetForegroundWindow();
             if(WindowOrder.External(fg)){
                 bool changed=fg!=lastExternalForeground;lastExternalForeground=fg;
-                if(!fullscreen){if(WindowOrder.Raise(this,fg))SyncGlass();modules.EnsureOrder(fg);}
-                if(changed){modules.ForegroundChanged();if(Visible)Invalidate();}
+                if(!fullscreen){if(WindowOrder.Raise(this,fg))SyncGlass();modules.EnsureOrder(fg);splitDock.EnsureOrder(fg);}
+                if(changed){modules.ForegroundChanged();splitDock.ForegroundChanged();if(Visible)Invalidate();}
             }
             lastFullscreenCheck=now;
         }
@@ -641,6 +645,7 @@ internal sealed class Island : Form
             if(glass!=null){glass.Dispose();glass=null;}
             if(popup!=null) { popup.Close(); popup=null; }
             if(quickPanel!=null){quickPanel.Close();quickPanel=null;}
+            if(splitDock!=null)splitDock.Dispose();
             if(modules!=null)modules.Dispose();
             if(workspace!=null && !workspace.IsDisposed) workspace.Close();
             if(translator!=null&&!translator.IsDisposed)translator.Close();

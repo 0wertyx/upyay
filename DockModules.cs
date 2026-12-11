@@ -63,7 +63,7 @@ internal sealed class OpenApps : IDisposable {
     internal OpenApps(){using(var p=Process.GetCurrentProcess())ownPid=p.Id;}
     [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int SHDefExtractIconW(string file,int index,uint flags,out IntPtr large,IntPtr small,uint size);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
-    private static Bitmap LoadIcon(string path){
+    internal static Bitmap LoadIcon(string path){
         if(!String.IsNullOrEmpty(path)){
             IntPtr handle=IntPtr.Zero;
             try{if(SHDefExtractIconW(path,0,0,out handle,IntPtr.Zero,96)==0&&handle!=IntPtr.Zero){using(var icon=Icon.FromHandle(handle))return icon.ToBitmap();}}catch{}finally{if(handle!=IntPtr.Zero)DestroyIcon(handle);}
@@ -168,7 +168,7 @@ internal sealed class DockManager : IDisposable {
     readonly OpenApps apps=new OpenApps();
     readonly Font text=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel);
     readonly Font tiny=new Font("Segoe UI",10,FontStyle.Regular,GraphicsUnit.Pixel);
-    private bool enabled,disposed,network,networkWireless,fullscreen;
+    private bool enabled,disposed,network,networkWireless,fullscreen,splitActive;
     private DockItem activeDrag;
     private DockItem hoveredAppItem;
     private int hoveredApp=-1;
@@ -190,6 +190,12 @@ internal sealed class DockManager : IDisposable {
     internal bool Dragging {get{return activeDrag!=null;}}
     internal bool Enabled{get{return enabled;}}
     internal bool Attached(DockKind kind){return enabled&&Items[(int)kind].Side!=0;}
+    internal List<DockApp> RunningApps{get{return apps.Apps;}}
+    internal bool Connected{get{return network;}}
+    internal bool Wireless{get{return networkWireless;}}
+    internal int BatteryPercent{get{return battery;}}
+    internal bool Charging{get{return charging;}}
+    internal void SetSplitActive(bool value){splitActive=value;if(!value&&!enabled)apps.Dispose();}
     internal int Volume{get;private set;}
     internal void UpdateVolume(){Volume=AudioControls.GetMaster();}
     internal float Scale{get{return scale;}}
@@ -205,7 +211,7 @@ internal sealed class DockManager : IDisposable {
     internal void Toggle(){SetEnabled(!enabled);}
     internal void SetEnabled(bool value){
         enabled=value;activeDrag=null;layoutStamp=null;
-        if(!enabled){foreach(var m in Items)if(m.Window!=null){m.Window.AbortSnap();m.Window.Hide();}apps.Dispose();StopMotion();}
+        if(!enabled){foreach(var m in Items)if(m.Window!=null){m.Window.AbortSnap();m.Window.Hide();}if(!splitActive)apps.Dispose();StopMotion();}
         else{NormalizeAttached();Refresh();ShowFloating();}
         Save();host.RelayoutDock();
     }
@@ -363,7 +369,7 @@ internal sealed class DockManager : IDisposable {
         foreach(var m in Items){if(m.Window!=null)m.Window.AbortSnap();m.Side=0;var r=Initial(m);Remember(m,r);}
         if(enabled){ShowFloating(true);host.RelayoutDock();}Save();
     }
-    internal void UpdateTheme(){if(!enabled)return;foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
+    internal void UpdateTheme(){host.RefreshSplitTheme();if(!enabled)return;foreach(var m in Items)if(m.Window!=null&&!m.Window.IsDisposed)m.Window.ApplyTheme();}
     internal void SetFullscreen(bool hide){fullscreen=hide;SyncVisibility();}
     private void SyncVisibility(){
         if(!enabled||Dragging)return;
@@ -383,14 +389,14 @@ internal sealed class DockManager : IDisposable {
     }
     private void InvalidateApp(DockItem item){if(item.Side!=0)host.Invalidate();else if(item.Window!=null&&item.Window.Visible)item.Window.Invalidate();}
     internal void Refresh(){
-        if(!enabled)return;
+        if(!enabled&&!splitActive)return;
         UpdateVolume();
-        if(!Dragging&&layoutStamp!=null&&layoutStamp!=LayoutStamp()){NormalizeAttached();ShowFloating(true);host.RelayoutDock();Save();}
+        if(enabled&&!Dragging&&layoutStamp!=null&&layoutStamp!=LayoutStamp()){NormalizeAttached();ShowFloating(true);host.RelayoutDock();Save();}
         if(!PointerHeld()){
             apps.Refresh();
             var appItem=Items[(int)DockKind.Apps];int count=apps.Apps.Count,previousWidth=appItem.Width;
             appItem.AppCount=count;
-            if(previousWidth!=appItem.Width){ClearHover(null);NormalizeAttached();ShowFloating(true);host.RelayoutDock();Save();}
+            if(enabled&&previousWidth!=appItem.Width){ClearHover(null);NormalizeAttached();ShowFloating(true);host.RelayoutDock();Save();}
         }
         try{
             network=NetworkInterface.GetIsNetworkAvailable();networkWireless=false;
