@@ -180,7 +180,7 @@ internal sealed class AppearanceDialog : PillWindow {
         for(int i=0;i<3;i++)positions[i].Selected=i==position;
         radiusSlider.Value=radius;opacitySlider.Value=opacity;radiusValue.Text=radius+" px";opacityValue.Text=opacity+"%";
         topHide.Text="Panel auto-hide: "+(hide?"ON":"OFF");topHide.Selected=hide;
-        glassButton.Text=!glass?"Glass: OFF":nativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=glass;ScheduleSave();
+        glassButton.Text=!glass?"Glass: OFF":nativeAcrylic?"Glass: Acrylic":"Glass: Stable pill";glassButton.Selected=glass;ScheduleSave();
     }
     private void Save() {
         Color bg,line;
@@ -188,7 +188,7 @@ internal sealed class AppearanceDialog : PillWindow {
         if(bg.GetBrightness()>0.45f){state.Text="Choose a darker background for readable white labels.";return;}
         var settings=current().Copy();settings.Alignment=position;settings.Radius=radius;settings.Opacity=opacity;settings.AutoHide=hide;settings.Glass=glass;settings.NativeAcrylic=nativeAcrylic;settings.Background=bg;settings.Border=line;
         if(!settings.Save()){state.Text="Unable to save settings to profile.";return;}
-        dirty=false;apply(settings);state.Text=!glass?"Saved and applied.":nativeAcrylic?"Windows Acrylic uses OS corner radius.":"Pill shape: exact corners, tinted fallback if needed.";
+        dirty=false;apply(settings);state.Text=!glass?"Saved and applied.":nativeAcrylic?"Windows Acrylic uses OS corner radius.":"Stable pill: one tinted layer, no separate blur window.";
     }
 }
 

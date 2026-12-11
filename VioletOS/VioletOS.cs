@@ -167,6 +167,7 @@ namespace VioletOS {
             if(!UpdateFeed.DescribeFailure(new System.Net.WebException("private details",System.Net.WebExceptionStatus.NameResolutionFailure)).Contains("DNS"))return 78;
             if(!UpdateFeed.DescribeFailure(new System.Threading.Tasks.TaskCanceledException()).Contains("timed out"))return 79;
             if(!UpdateFeed.DescribeFailure(new System.Net.Http.HttpRequestException("GitHub HTTP 403 (access denied or rate limited).")).Contains("403"))return 80;
+            if(GlassLayer.UsesSeparateBackdrop(false,true)||GlassLayer.UsesSeparateBackdrop(false,false)||GlassLayer.UsesSeparateBackdrop(true,false)||!GlassLayer.UsesSeparateBackdrop(true,true))return 84;
             string scratch=Path.Combine(Path.GetTempPath(),"upyay-test-"+Guid.NewGuid().ToString("N"));
             try{string sample=Path.Combine(scratch,"profile.txt");if(!ProfileStorage.WriteLines(sample,new[]{"first"})||!ProfileStorage.WriteLines(sample,new[]{"second"})||File.ReadAllText(sample).Trim()!="second")return 81;}finally{if(Directory.Exists(scratch))Directory.Delete(scratch,true);}
             return 0;
