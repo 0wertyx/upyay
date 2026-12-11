@@ -159,6 +159,7 @@ internal sealed class PillTextBox:TextBox {
 }
 internal class PillWindow : Form {
     Point dragMouse,dragForm; bool dragging;
+    int shapeWidth,shapeHeight;float shapeRadius;
     internal PillWindow(string caption,Size size) {
         Text=caption; FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi; ClientSize=size; BackColor=PillButton.Ink; ForeColor=PillButton.White;
@@ -167,11 +168,15 @@ internal class PillWindow : Form {
         
         KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Escape){Close();e.Handled=true;}};
     }
-    protected override void OnResize(EventArgs e) {
-        base.OnResize(e);if(Width<2||Height<2)return;
-        using(var path=Island.Round(new RectangleF(0,0,Width,Height),Math.Min(24,Height/2))) {
+    protected virtual float WindowRadius{get{return 24;}}
+    protected override void OnResize(EventArgs e){base.OnResize(e);ApplyWindowShape();}
+    protected void ApplyWindowShape(){
+        if(Width<2||Height<2)return;float r=Math.Min(WindowRadius,Height/2f);
+        if(Region!=null&&shapeWidth==Width&&shapeHeight==Height&&shapeRadius==r)return;
+        using(var path=Island.Round(new RectangleF(0,0,Width,Height),r)){
             var old=Region;Region=new Region(path);if(old!=null)old.Dispose();
         }
+        shapeWidth=Width;shapeHeight=Height;shapeRadius=r;
     }
     internal Label LabelAt(string text,int x,int y,int w,int h, bool muted=false) {
         var l=new Label{Text=text,TextAlign=ContentAlignment.MiddleLeft,ForeColor=muted?Color.FromArgb(157,157,164):PillButton.White,AutoEllipsis=true};

@@ -125,29 +125,24 @@ internal sealed class ClockState {
     internal static string Read(DateTime date){try{return File.ReadAllText(PathFor(date));}catch{return "";}}
     internal static bool Save(DateTime date,string note){try{Directory.CreateDirectory(Folder);File.WriteAllText(PathFor(date),note);return true;}catch{return false;}}
 }
-// A dock flyout, not a desktop dialog. Keep the existing WinForms input controls
-// over a compositor backdrop and match the selected pill's glass/tint profile.
+// One native flyout HWND. The separate backdrop/foreground pair was prone
+// to appearing in different frames when the compositor moved or showed them.
 internal class QuickPanel:PillWindow {
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
-    GlassBackdrop backdrop;
     AppearanceSettings skin;
     Rectangle anchor;
-    FramePump motion;
-    readonly Stopwatch animation=new Stopwatch();
-    int slideOffset;
-    bool opened,disposing,closing,placing;
+    IntPtr materialHandle;
+    bool nativeGlass,materialRequested,opened,closing,placing;
     internal QuickPanel(string name,Size size,Point point):base(name,size){
         TopMost=true;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
-        // These are compact section captions, never draggable title bars.
         var caption=LabelAt(name.ToUpperInvariant(),20,9,size.Width-40,35,true);
         caption.Font=new Font(Font.FontFamily,10,FontStyle.Bold);
         caption.ForeColor=Color.FromArgb(218,218,226);
         Attach(new Rectangle(point.X,point.Y,1,1),AppearanceSettings.Load());
         Deactivate+=delegate{
-            if(!opened||closing||disposing)return;
+            if(!opened||closing||IsDisposed)return;
             try{BeginInvoke((Action)delegate{if(!IsDisposed&&Visible&&!ContainsFocus&&Form.ActiveForm!=this)Close();});}catch(InvalidOperationException){}
         };
-        FormClosing+=delegate{closing=true;if(motion!=null)motion.Stop();if(backdrop!=null)backdrop.Hide();};
+        FormClosing+=delegate{closing=true;};
     }
     internal static Rectangle Place(Rectangle source,Size size,Rectangle work){
         int x=Math.Max(work.Left,Math.Min(source.Left+(source.Width-size.Width)/2,work.Right-size.Width));
@@ -160,51 +155,44 @@ internal class QuickPanel:PillWindow {
         return new Rectangle(x,y,size.Width,size.Height);
     }
     internal void Attach(Rectangle source,AppearanceSettings theme){
-        anchor=source;skin=theme.Copy();BackColor=skin.Background;
-        // The tint is stable from the first frame; never fade the foreground to zero.
-        Opacity=skin.Glass?Math.Max(.70,Math.Min(.84,.60+skin.Opacity*.0024)):1;
-        Reposition();Shape();
+        anchor=source;skin=theme.Copy();
+        // DWM material is on the form itself. Never change uniform alpha or
+        // move a separate HWND while showing/closing this menu.
+        if(!nativeGlass)BackColor=skin.Background;
+        Reposition();ApplyWindowShape();ConfigureMaterial();
     }
-    void Shape(){
-        if(skin==null||Width<3||Height<3)return;
-        float radius=skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;
-        using(var path=Island.Round(new RectangleF(0,0,Width,Height),Math.Min(radius,Height/2f))){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}
-    }
-    Rectangle Destination(){return Place(anchor,Size,Screen.FromRectangle(anchor).WorkingArea);}
+    protected override float WindowRadius{get{return skin==null?27:skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;}}
     void Reposition(){
         if(placing||skin==null||anchor.IsEmpty)return;
-        placing=true;try{Rectangle dest=Destination();Location=new Point(dest.X,dest.Y+slideOffset);}finally{placing=false;}
+        placing=true;try{Rectangle dest=Place(anchor,Size,Screen.FromRectangle(anchor).WorkingArea);if(Location!=dest.Location)Location=dest.Location;}finally{placing=false;}
     }
-    void SyncBackdrop(){
-        if(disposing||closing||skin==null||backdrop==null||!Visible||!IsHandleCreated)return;
-        float radius=skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;
-        if(!backdrop.Shape(Bounds,Rectangle.Empty,radius)){backdrop.Dispose();backdrop=null;Opacity=1;return;}
-        if(!backdrop.Visible){backdrop.Bounds=Bounds;backdrop.Show();}
-        SetWindowPos(backdrop.Handle,Handle,Left,Top,Width,Height,0x10|0x40);
-    }
-    protected override void OnShown(EventArgs e){
-        base.OnShown(e);opened=true;
-        if(skin!=null&&skin.Glass){
-            try{backdrop=new GlassBackdrop(skin.NativeAcrylic);if(!backdrop.Prepare()){backdrop.Dispose();backdrop=null;Opacity=1;}else SyncBackdrop();}
-            catch{if(backdrop!=null){backdrop.Dispose();backdrop=null;}Opacity=1;}
+    void ConfigureMaterial(){
+        if(skin==null||!IsHandleCreated||IsDisposed)return;
+        IntPtr hwnd=Handle;bool requested=skin.Glass;
+        if(hwnd!=materialHandle||requested!=materialRequested){
+            materialHandle=hwnd;materialRequested=requested;
+            nativeGlass=requested&&GlassEffect.TryBackdrop(hwnd);
+            if(!nativeGlass)GlassEffect.ResetBackdrop(hwnd);
         }
-        // Short translation, not a distracting fade. Content is visible throughout.
-        Rectangle dest=Destination();slideOffset=dest.Top>=anchor.Bottom?-8:8;Reposition();SyncBackdrop();
-        animation.Restart();motion=new FramePump(this,delegate{
-            double t=Math.Min(1,animation.Elapsed.TotalMilliseconds/155.0);
-            slideOffset=(int)Math.Round((dest.Top>=anchor.Bottom?-8:8)*(1-Island.Smooth(t)));
-            Reposition();if(t>=1)motion.Stop();
-        });motion.Start();
+        Color target=nativeGlass?Color.Black:skin.Background;
+        if(BackColor!=target)BackColor=target;
     }
-    protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);SyncBackdrop();}
-    protected override void OnResize(EventArgs e){base.OnResize(e);if(skin!=null){Shape();Reposition();SyncBackdrop();}}
+    protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.Style|=0x00040000;return cp;}}
+    protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);ConfigureMaterial();}
+    protected override void OnHandleDestroyed(EventArgs e){materialHandle=IntPtr.Zero;nativeGlass=false;base.OnHandleDestroyed(e);}
+    protected override void OnShown(EventArgs e){opened=true;base.OnShown(e);}
+    protected override void OnResize(EventArgs e){base.OnResize(e);Reposition();}
+    protected override void OnPaintBackground(PaintEventArgs e){if(nativeGlass)GlassEffect.Clear(e.Graphics,ClientRectangle);else base.OnPaintBackground(e);}
+    protected override void WndProc(ref Message m){
+        if(m.Msg==0x83){m.Result=IntPtr.Zero;return;}
+        base.WndProc(ref m);
+        if(m.Msg==0x84){long h=m.Result.ToInt64();if(h>=10&&h<=17)m.Result=new IntPtr(1);}
+    }
     protected override void OnPaint(PaintEventArgs e){
-        // Paint just the optical edge and compact separator; child controls use the same tint.
         if(Width<3||Height<3)return;var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         Color rim=skin==null?PillButton.Edge:skin.Border;
-        float radius=skin==null?27:skin.Glass&&!skin.NativeAcrylic?27:skin.Radius;
         var rect=new RectangleF(.8f,.8f,Width-1.6f,Height-1.6f);
-        using(var path=Island.Round(rect,Math.Min(radius,Height/2f)))
+        using(var path=Island.Round(rect,Math.Min(WindowRadius,Height/2f)))
         using(var brush=new LinearGradientBrush(rect,Color.FromArgb(210,GlassEffect.Rim(rim)),Color.FromArgb(95,rim),90f))
         using(var pen=new Pen(brush,1.1f))g.DrawPath(pen,path);
         if(Width>44&&Height>53)using(var pen=new Pen(Color.FromArgb(52,255,255,255)))g.DrawLine(pen,20,49,Width-20,49);
@@ -212,9 +200,6 @@ internal class QuickPanel:PillWindow {
     internal TextBox Field(int x,int y,int w,int h,string text,bool multiline=false){
         var field=new PillTextBox{BorderStyle=BorderStyle.None,BackColor=Color.FromArgb(34,34,39),ForeColor=PillButton.White,Font=new Font("Segoe UI",11),Text=text,Multiline=multiline,MaxLength=8000};
         if(multiline)field.Attach(this,x,y,w,h);else{field.SetBounds(x,y,w,h);Controls.Add(field);}return field;
-    }
-    protected override void Dispose(bool disposing){
-        if(disposing&&!this.disposing){this.disposing=true;if(motion!=null){motion.Dispose();motion=null;}if(backdrop!=null){backdrop.Dispose();backdrop=null;}}base.Dispose(disposing);
     }
 }
 internal sealed class LauncherPanel:QuickPanel {

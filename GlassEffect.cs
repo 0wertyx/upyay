@@ -40,6 +40,9 @@ internal static class GlassEffect {
             return DwmExtendFrameIntoClientArea(hwnd,ref margins)==0&&DwmSetWindowAttribute(hwnd,38,ref acrylic,4)==0;
         }catch(DllNotFoundException){return false;}catch(EntryPointNotFoundException){return false;}
     }
+    internal static void ResetBackdrop(IntPtr hwnd){
+        try{int none=1;DwmSetWindowAttribute(hwnd,38,ref none,4);var margins=new Margins();DwmExtendFrameIntoClientArea(hwnd,ref margins);}catch(DllNotFoundException){}catch(EntryPointNotFoundException){}
+    }
     internal static bool EnableHostBrush(IntPtr hwnd){try{int enabled=1;return DwmSetWindowAttribute(hwnd,17,ref enabled,4)==0;}catch{return false;}}
     internal static void Clear(Graphics graphics,Rectangle area){
         IntPtr dc=graphics.GetHdc();try{var rect=new NativeRect{Left=area.Left,Top=area.Top,Right=area.Right,Bottom=area.Bottom};FillRect(dc,ref rect,GetStockObject(4));}finally{graphics.ReleaseHdc(dc);}

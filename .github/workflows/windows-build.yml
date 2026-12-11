@@ -1,7 +1,7 @@
 name: upyay Windows build
 on:
   push:
-    branches: [main, unified-upyay, adaptive-pill-ui, fusion-modules, dock-edge-icons, glass-motion, glass-shape-fix, true-pill-glass, seamless-dock, optical-glass-icons, independent-dock-settings, live-translator, online-live-select, formatted-selection-fix, live-typer, t9-selection-fix, unified-quick-panels, dock-glass-flyouts]
+    branches: [main, unified-upyay, adaptive-pill-ui, fusion-modules, dock-edge-icons, glass-motion, glass-shape-fix, true-pill-glass, seamless-dock, optical-glass-icons, independent-dock-settings, live-translator, online-live-select, formatted-selection-fix, live-typer, t9-selection-fix, unified-quick-panels, dock-glass-flyouts, stable-single-flyout]
   pull_request:
     branches: [main]
   workflow_dispatch:
