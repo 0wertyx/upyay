@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -13,7 +15,7 @@ internal static class NativeTaskbarLayout {
     internal static bool TryLayout(Rectangle bar,List<Rectangle> controls,out List<Rectangle> regions){
         regions=new List<Rectangle>();
         if(bar.Height<28||bar.Height>100||bar.Width<650||controls.Count<4)return false;
-        int pad=Math.Max(8,bar.Height/5),gap=Math.Max(42,bar.Height);
+        int pad=Math.Max(6,bar.Height/7),gap=Math.Max(42,bar.Height);
         var sorted=new List<Rectangle>(controls);
         sorted.Sort((a,b)=>a.Left.CompareTo(b.Left));
         int left=-1,right=-1;
@@ -50,10 +52,13 @@ internal sealed class NativeTaskbarStyle : IDisposable {
     [DllImport("gdi32.dll")] static extern int GetRgnBox(IntPtr region,out NativeRect bounds);
     [DllImport("gdi32.dll")] static extern bool EqualRgn(IntPtr a,IntPtr b);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
-    sealed class Sample {internal IntPtr Window;internal uint Pid;internal Rectangle Bar;internal List<Rectangle> Regions;internal Rectangle? Original;internal string Failure;}
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+    sealed class Sample {internal IntPtr Window;internal uint Pid;internal Rectangle Bar;internal List<Rectangle> Regions;internal Rectangle? Original;internal int? OriginalBackdrop;internal string Failure;}
     Task<Sample> pending;
     Sample current;
-    bool enabled,disposed,announced;
+    bool enabled,disposed,announced,fullscreen;
+    NativeTaskbarRim rim;
     long next;
     readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
     internal bool Enabled{get{return enabled;}}
@@ -152,7 +157,13 @@ internal sealed class NativeTaskbarStyle : IDisposable {
             sample.Original=original;return true;
         }finally{DeleteObject(region);}
     }
+    const int BackdropAttribute=38,DesktopAcrylic=3;
+    static int? ReadBackdrop(IntPtr hwnd){try{int value;if(DwmGetWindowAttribute(hwnd,BackdropAttribute,out value,4)==0&&value>=0&&value<=4)return value;}catch{}return null;}
+    static bool WriteBackdrop(IntPtr hwnd,int value){try{return DwmSetWindowAttribute(hwnd,BackdropAttribute,ref value,4)==0;}catch{return false;}}
+    static void CaptureBackdrop(Sample sample){var original=ReadBackdrop(sample.Window);if(original.HasValue&&original.Value!=DesktopAcrylic)sample.OriginalBackdrop=original;}
+    static void RestoreBackdrop(Sample sample){if(IsCurrent(sample)&&sample.OriginalBackdrop.HasValue&&ReadBackdrop(sample.Window)==DesktopAcrylic)WriteBackdrop(sample.Window,sample.OriginalBackdrop.Value);}
     static bool RestoreOriginal(Sample sample){
+        RestoreBackdrop(sample);
         if(!sample.Original.HasValue)return SetWindowRgn(sample.Window,IntPtr.Zero,true)!=0;
         var r=sample.Original.Value;IntPtr original=CreateRectRgn(r.Left,r.Top,r.Right,r.Bottom);
         if(original==IntPtr.Zero)return false;
@@ -162,12 +173,13 @@ internal sealed class NativeTaskbarStyle : IDisposable {
     static string Encode(Sample s){
         var pieces=new List<string>{s.Window.ToInt64().ToString(CultureInfo.InvariantCulture),s.Pid.ToString(CultureInfo.InvariantCulture)};
         if(s.Original.HasValue){var o=s.Original.Value;pieces.Add("base="+o.X+","+o.Y+","+o.Width+","+o.Height);}
+        if(s.OriginalBackdrop.HasValue)pieces.Add("dwm="+s.OriginalBackdrop.Value);
         foreach(var r in s.Regions)pieces.Add(r.X+","+r.Y+","+r.Width+","+r.Height);
         return String.Join(";",pieces.ToArray());
     }
     static Sample Decode(string value){
         try{
-            string[] parts=value.Split(';');if(parts.Length<4||parts.Length>7)return null;
+            string[] parts=value.Split(';');if(parts.Length<4||parts.Length>8)return null;
             var sample=new Sample{Window=new IntPtr(Int64.Parse(parts[0],CultureInfo.InvariantCulture)),Pid=UInt32.Parse(parts[1],CultureInfo.InvariantCulture),Regions=new List<Rectangle>()};
             int offset=2;
             if(parts[2].StartsWith("base=",StringComparison.Ordinal)){
@@ -176,6 +188,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
                 if(x<-2||x>2||y<-2||y>2||w<1||w>16386||h<24||h>104)return null;
                 sample.Original=new Rectangle(x,y,w,h);offset++;
             }
+            if(offset<parts.Length&&parts[offset].StartsWith("dwm=",StringComparison.Ordinal)){int material;if(!Int32.TryParse(parts[offset].Substring(4),out material)||material<0||material>4)return null;sample.OriginalBackdrop=material;offset++;}
             if(parts.Length-offset<2||parts.Length-offset>4)return null;
             for(int i=offset;i<parts.Length;i++){string[] v=parts[i].Split(',');if(v.Length!=4)return null;int x=Int32.Parse(v[0]),y=Int32.Parse(v[1]),w=Int32.Parse(v[2]),h=Int32.Parse(v[3]);if(x<0||x>16384||y!=0||w<1||w>16384||h<28||h>100)return null;sample.Regions.Add(new Rectangle(x,y,w,h));}
             return sample;
@@ -196,9 +209,13 @@ internal sealed class NativeTaskbarStyle : IDisposable {
             ClearMarker();return true;
         }catch{return false;}
     }
+    void HideRim(){if(rim!=null){rim.Dispose();rim=null;}}
+    void UpdateRim(){if(fullscreen||current==null||!enabled){HideRim();return;}if(rim==null)rim=new NativeTaskbarRim();rim.Display(current.Bar,current.Regions);}
+    internal void SetFullscreen(bool value){fullscreen=value;UpdateRim();}
     void Restore(){
-        if(current==null)return;
+        HideRim();if(current==null)return;
         if(Matches(current)){if(!RestoreOriginal(current))return;}
+        else RestoreBackdrop(current);
         current=null;ClearMarker();
     }
     static bool SameRegions(Sample a,Sample b){
@@ -212,14 +229,16 @@ internal sealed class NativeTaskbarStyle : IDisposable {
         if(!IsCurrent(sample)||Bounds(sample.Window)!=sample.Bar||!NativeVisible()){applyFailure="N10: Taskbar changed during inspection.";return false;}
         if(current!=null){
             if(!IsCurrent(current)){Restore();applyFailure="N11: Explorer taskbar restarted.";return false;}
-            if(!Matches(current)){current=null;ClearMarker();applyFailure="N12: Taskbar shape changed externally.";return false;}
-            sample.Original=current.Original;
+            if(!Matches(current)){HideRim();RestoreBackdrop(current);current=null;ClearMarker();applyFailure="N12: Taskbar shape changed externally.";return false;}
+            sample.Original=current.Original;sample.OriginalBackdrop=current.OriginalBackdrop;
             if(SameRegions(current,sample))return true;
-        }else if(!CaptureOriginal(sample,out applyFailure))return false;
+        }else {if(!CaptureOriginal(sample,out applyFailure))return false;CaptureBackdrop(sample);}
         IntPtr region=RegionFor(sample);if(region==IntPtr.Zero){applyFailure="N14: Windows could not create the region.";return false;}
         if(!Mark(current,sample)){DeleteObject(region);applyFailure="N15: Recovery data could not be saved.";return false;}
         if(SetWindowRgn(sample.Window,region,true)==0){DeleteObject(region);if(current==null)ClearMarker();applyFailure="N16: Windows rejected the new taskbar shape.";return false;}
-        current=sample;return true;
+        bool first=current==null;current=sample;
+        if(first&&sample.OriginalBackdrop.HasValue&&ReadBackdrop(sample.Window)==sample.OriginalBackdrop.Value)WriteBackdrop(sample.Window,DesktopAcrylic);
+        UpdateRim();return true;
     }
     internal void Toggle(){
         if(enabled){enabled=false;Restore();return;}
@@ -236,7 +255,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
                     string reason=sample==null?"N17: Inspection did not complete.":sample.Failure??applyFailure??"N18: Unknown error.";
                     enabled=false;Restore();PillNotice.Show("Native taskbar",reason+"\nNative style was stopped. Send this code for diagnosis.");
                 }
-                else if(!announced){announced=true;PillNotice.Show("Native taskbar","Experimental native capsule style is active. Toggle it again to restore.");}
+                else if(!announced){announced=true;PillNotice.Show("Native taskbar","Native capsule style is active. Acrylic was requested where supported; toggle again to restore.");}
             }
         }
         if(enabled&&current!=null&&(!IsCurrent(current)||!NativeVisible()||Bounds(current.Window)!=current.Bar)){Restore();}
@@ -245,4 +264,52 @@ internal sealed class NativeTaskbarStyle : IDisposable {
         pending=Task.Factory.StartNew<Sample>(Inspect,TaskCreationOptions.LongRunning);
     }
     public void Dispose(){disposed=true;enabled=false;Restore();}
+}
+
+
+// Transparent edge-only decoration: never draws replacement icons, never intercepts input.
+internal sealed class NativeTaskbarRim : Form {
+    GlassLayer layer;
+    List<Rectangle> outlines;
+    bool failed;
+    internal NativeTaskbarRim(){
+        FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
+        StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
+    }
+    protected override bool ShowWithoutActivation{get{return true;}}
+    protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x20|0x80|0x08000000;return p;}}
+    internal void Display(Rectangle bar,List<Rectangle> regions){
+        if(failed)return;outlines=new List<Rectangle>(regions);Bounds=bar;
+        if(layer==null){layer=new GlassLayer(this,delegate{});layer.Configure(true,100,false,false);}
+        if(!Visible)Show();
+        Render();
+        if(!layer.Active){failed=true;Hide();}
+    }
+    void Render(){
+        if(layer==null||!layer.Active||outlines==null)return;
+        layer.Present(delegate(Graphics g){
+            g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+            foreach(var r in outlines){
+                var rect=new RectangleF(r.X+1.0f,r.Y+1.0f,r.Width-2f,r.Height-2f);
+                if(rect.Width<4||rect.Height<4)continue;
+                using(var path=Island.Round(rect,rect.Height/2f))
+                using(var b=new LinearGradientBrush(rect,Color.Transparent,Color.Transparent,90f)){
+                    b.InterpolationColors=new ColorBlend{Positions=new[]{0f,.16f,.48f,.80f,1f},Colors=new[]{Color.FromArgb(180,255,255,255),Color.FromArgb(85,255,255,255),Color.FromArgb(24,255,255,255),Color.FromArgb(45,255,255,255),Color.FromArgb(115,255,255,255)}};
+                    using(var p=new Pen(b,1.3f){LineJoin=LineJoin.Round})g.DrawPath(p,path);
+                }
+                var inner=RectangleF.Inflate(rect,-1.7f,-1.7f);
+                if(inner.Width>4&&inner.Height>4)
+                    using(var p=Island.Round(inner,inner.Height/2f))
+                    using(var pen=new Pen(Color.FromArgb(35,255,255,255),.75f))g.DrawPath(pen,p);
+            }
+        });
+    }
+    protected override void OnPaintBackground(PaintEventArgs e){}
+    protected override void WndProc(ref Message m){
+        if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}
+        if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
+        if(layer!=null&&layer.Active){if(m.Msg==0x14){m.Result=new IntPtr(1);return;}if(m.Msg==0x0F){layer.ValidatePaint();Render();m.Result=IntPtr.Zero;return;}}
+        base.WndProc(ref m);
+    }
+    protected override void Dispose(bool disposing){if(disposing&&layer!=null){layer.Dispose();layer=null;}base.Dispose(disposing);}
 }

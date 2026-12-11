@@ -217,7 +217,7 @@ internal sealed class GlassLayer:IDisposable {
     IntPtr installed,dc,dib,old,bits;
     Bitmap bitmap;
     int width,height;
-    bool queued,rendering,disposed,systemAcrylic;
+    bool queued,rendering,disposed,systemAcrylic,drawBackdrop=true;
     internal bool Active{get;private set;}
     internal bool Native{get;private set;}
     internal GlassLayer(Form owner,Action updateShape){this.owner=owner;this.updateShape=updateShape;}
@@ -227,14 +227,15 @@ internal sealed class GlassLayer:IDisposable {
         int next=enabled?(style|0x80000):(style&~0x80000);
         if(next!=style)SetWindowLong(hwnd,-20,next);
     }
-    internal void Configure(bool requested,int opacity,bool system){
+    internal void Configure(bool requested,int opacity,bool system,bool backdrop=true){
         if(disposed)return;
         if(!requested){Disable();owner.Opacity=opacity/100.0;updateShape();return;}
-        if(Active&&owner.IsHandleCreated&&installed==owner.Handle&&systemAcrylic==system)return;
-        Disable();systemAcrylic=system;
+        if(Active&&owner.IsHandleCreated&&installed==owner.Handle&&systemAcrylic==system&&drawBackdrop==backdrop)return;
+        Disable();systemAcrylic=system;drawBackdrop=backdrop;
         owner.Opacity=1;owner.AllowTransparency=false;installed=owner.Handle;
         // Clear legacy uniform opacity first; ULW requires a fresh layered style.
         SetLayered(false);SetLayered(true);Active=true;updateShape();
+        if(!drawBackdrop)return;
         header=new GlassBackdrop(systemAcrylic);
         Native=header.Prepare();
         if(!Native){header.Dispose();header=null;}
@@ -308,6 +309,6 @@ internal sealed class GlassLayer:IDisposable {
         }finally{rendering=false;}
     }
     internal void ValidatePaint(){if(owner.IsHandleCreated)ValidateRect(owner.Handle,IntPtr.Zero);}
-    private void Fail(){Disable();owner.Opacity=0.84;updateShape();owner.Invalidate();}
+    private void Fail(){Disable();if(!drawBackdrop){owner.Hide();return;}owner.Opacity=0.84;updateShape();owner.Invalidate();}
     public void Dispose(){if(disposed)return;disposed=true;Disable();}
 }
