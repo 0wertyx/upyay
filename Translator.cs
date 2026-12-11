@@ -411,51 +411,7 @@ internal sealed class TranslatorWindow : PillWindow {
         var t=new TextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,ScrollBars=ScrollBars.Vertical,MaxLength=8000,BorderStyle=BorderStyle.FixedSingle,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
         t.SetBounds(x,y,w,h);Controls.Add(t);return t;
     }
-    TranslationLanguage Chosen{get{return source.SelectedItem as TranslationLanguage;}}
-    TranslationLanguage From{get{
-        var selected=Chosen;if(selected==null||selected.Code!="system")return selected;
-        string code=system.TwoLetterISOLanguageName;
-        foreach(var lang in TranslationService.Languages)if(lang.Code==code||(code=="zh"&&lang.Code=="zh-CN"))return lang;
-        return TranslationService.Languages[0];
-    }} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
-    void CycleMode(){mode=(mode+1)%3;UpdateMode();Change();input.Focus();}
-    void UpdateMode(){
-        modeButton.Text=mode==0?"Translate":mode==1?"T9 only · offline":"T9 + Translate";
-        modeButton.Selected=mode!=0;target.Enabled=mode!=1;
-        outputLabel.Text=mode==1?"Corrected draft":"Translated draft";
-        spellingStatus.Text=mode==0?"T9 disabled":"Local spelling · type a word";
-    }
-    void ClearSuggestions(){
-        currentSuggestions=new string[0];currentWord=null;
-        foreach(var chip in suggestions){chip.Visible=false;chip.Text="";}
-    }
-    void ScheduleSpelling(){
-        spellVersion++;spellingTimer.Stop();ClearSuggestions();
-        if(closed||!Visible||mode==0||inserting||Chosen==null)return;
-        var span=LocalSpelling.At(input.Text,input.SelectionStart);
-        spellingStatus.Text=span.Length<2?"Local spelling · type a word":"Checking spelling…";
-        if(span.Length>=2)spellingTimer.Start();
-    }
-    async void SpellTick(){
-        if(closed||!Visible||mode==0||inserting||Chosen==null)return;
-        int version=spellVersion;string text=input.Text;var span=LocalSpelling.At(text,input.SelectionStart);
-        if(span.Length<2)return;string word=span.Read(text);
-        string tag=LocalSpelling.ResolveTag(Chosen.Code,text,system);
-        var result=await Task.Run(()=>LocalSpelling.Suggest(tag,word));
-        if(closed||!Visible||version!=spellVersion||mode==0)return;
-        if(!result.Available){spellingStatus.Text="No installed spelling dictionary for "+tag;return;}
-        currentSpan=span;currentWord=word;currentSuggestions=result.Words;
-        spellingStatus.Text=result.Words.Length==0?"Local spelling · no suggestions":"T9 suggestions · click or Tab to accept";
-        for(int i=0;i<suggestions.Length;i++){
-            suggestions[i].Visible=i<result.Words.Length;
-            if(i<result.Words.Length)suggestions[i].Text=result.Words[i];
-        }
-    }
-    void AcceptSuggestion(int index){
-        if(index<0||index>=currentSuggestions.Length||currentWord==null||currentSpan.Start+currentSpan.Length>input.TextLength||currentSpan.Read(input.Text)!=currentWord)return;
-        string replacement=currentSuggestions[index];int caret=currentSpan.Start+replacement.Length;
-        input.Text=currentSpan.Replace(input.Text,replacement);input.SelectionStart=caret;input.Focus();ScheduleSpelling();
-    }
+    TranslationLanguage From{get{return source.SelectedItem as TranslationLanguage;}} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
     bool Consent(string description){
         using(var dialog=new PillWindow("Online translation",new Size(500,232))){
             dialog.Header("Online translation",500);
@@ -669,7 +625,51 @@ internal sealed class LiveTyperWindow : PillWindow {
         var box=new TextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,ScrollBars=ScrollBars.Vertical,MaxLength=8000,BorderStyle=BorderStyle.FixedSingle,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
         box.SetBounds(x,y,w,h);Controls.Add(box);return box;
     }
-    TranslationLanguage From{get{return source.SelectedItem as TranslationLanguage;}} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
+    TranslationLanguage Chosen{get{return source.SelectedItem as TranslationLanguage;}}
+    TranslationLanguage From{get{
+        var selected=Chosen;if(selected==null||selected.Code!="system")return selected;
+        string code=system.TwoLetterISOLanguageName;
+        foreach(var lang in TranslationService.Languages)if(lang.Code==code||(code=="zh"&&lang.Code=="zh-CN"))return lang;
+        return TranslationService.Languages[0];
+    }} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
+    void CycleMode(){mode=(mode+1)%3;UpdateMode();Change();input.Focus();}
+    void UpdateMode(){
+        modeButton.Text=mode==0?"Translate":mode==1?"T9 only · offline":"T9 + Translate";
+        modeButton.Selected=mode!=0;target.Enabled=mode!=1;
+        outputLabel.Text=mode==1?"Corrected draft":"Translated draft";
+        spellingStatus.Text=mode==0?"T9 disabled":"Local spelling · type a word";
+    }
+    void ClearSuggestions(){
+        currentSuggestions=new string[0];currentWord=null;
+        foreach(var chip in suggestions){chip.Visible=false;chip.Text="";}
+    }
+    void ScheduleSpelling(){
+        spellVersion++;spellingTimer.Stop();ClearSuggestions();
+        if(closed||!Visible||mode==0||inserting||Chosen==null)return;
+        var span=LocalSpelling.At(input.Text,input.SelectionStart);
+        spellingStatus.Text=span.Length<2?"Local spelling · type a word":"Checking spelling…";
+        if(span.Length>=2)spellingTimer.Start();
+    }
+    async void SpellTick(){
+        if(closed||!Visible||mode==0||inserting||Chosen==null)return;
+        int version=spellVersion;string text=input.Text;var span=LocalSpelling.At(text,input.SelectionStart);
+        if(span.Length<2)return;string word=span.Read(text);
+        string tag=LocalSpelling.ResolveTag(Chosen.Code,text,system);
+        var result=await Task.Run(()=>LocalSpelling.Suggest(tag,word));
+        if(closed||!Visible||version!=spellVersion||mode==0)return;
+        if(!result.Available){spellingStatus.Text="No installed spelling dictionary for "+tag;return;}
+        currentSpan=span;currentWord=word;currentSuggestions=result.Words;
+        spellingStatus.Text=result.Words.Length==0?"Local spelling · no suggestions":"T9 suggestions · click or Tab to accept";
+        for(int i=0;i<suggestions.Length;i++){
+            suggestions[i].Visible=i<result.Words.Length;
+            if(i<result.Words.Length)suggestions[i].Text=result.Words[i];
+        }
+    }
+    void AcceptSuggestion(int index){
+        if(index<0||index>=currentSuggestions.Length||currentWord==null||currentSpan.Start+currentSpan.Length>input.TextLength||currentSpan.Read(input.Text)!=currentWord)return;
+        string replacement=currentSuggestions[index];int caret=currentSpan.Start+replacement.Length;
+        input.Text=currentSpan.Replace(input.Text,replacement);input.SelectionStart=caret;input.Focus();ScheduleSpelling();
+    }
     internal static bool Current(int current,int translated,string text){return current==translated&&!String.IsNullOrWhiteSpace(text);}
     bool Ready{get{return !inserting&&Current(revision,readyRevision,output.Text);}}
     void UpdateActions(){copyButton.Enabled=Ready;insertButton.Enabled=Ready;}
