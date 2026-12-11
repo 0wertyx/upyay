@@ -60,6 +60,18 @@ namespace VioletOS {
             }
             GlassGeometry.Split(new Rectangle(100,10,1000,205),326,348,54,0,out header,out extension);
             if(header.Bottom!=extension.Top||header.IntersectsWith(extension))return 23;
+            if(SystemGlyph.Battery(0,false)!=0xe850||SystemGlyph.Battery(100,false)!=0xe83f||SystemGlyph.Battery(90,true)!=0xe83e||SystemGlyph.Battery(100,true)!=0xea93||SystemGlyph.Battery(-1,false)!=0xe996)return 24;
+            foreach(int code in new[]{SystemGlyph.Apps,SystemGlyph.Moon,SystemGlyph.VolumeDown,SystemGlyph.Mute,SystemGlyph.VolumeUp,SystemGlyph.Wifi,SystemGlyph.Previous,SystemGlyph.Next,SystemGlyph.Battery(80,true)})if(!SystemGlyph.HasInk(code))return 28;
+            using(var image=new Bitmap(160,54,System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            using(var g=Graphics.FromImage(image))
+            using(var pill=Island.Round(new RectangleF(0,0,160,54),27)){
+                g.Clear(Color.Transparent);GlassSurface.Paint(g,pill,new RectangleF(0,0,160,54),Color.FromArgb(19,19,19),Color.Gray,100,true);
+                if(image.GetPixel(0,0).A!=0||image.GetPixel(80,27).A<80)return 25;
+                bool soft=false;
+                for(int y=0;y<18;y++)for(int x=0;x<18;x++){int alpha=image.GetPixel(x,y).A;if(alpha>0&&alpha<65)soft=true;}
+                if(!soft)return 26;
+                if(image.GetPixel(80,1).A<=image.GetPixel(80,27).A)return 27;
+            }
             return 0;
         }
         [STAThread] static int Main(string[] args) {

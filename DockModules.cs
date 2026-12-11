@@ -147,7 +147,7 @@ internal sealed class DockManager : IDisposable {
     readonly OpenApps apps=new OpenApps();
     readonly Font text=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel);
     readonly Font tiny=new Font("Segoe UI",10,FontStyle.Regular,GraphicsUnit.Pixel);
-    private bool enabled,disposed,network,fullscreen;
+    private bool enabled,disposed,network,networkWireless,fullscreen;
     private DockItem activeDrag;
     private DockItem hoveredAppItem;
     private int hoveredApp=-1;
@@ -317,7 +317,10 @@ internal sealed class DockManager : IDisposable {
             appItem.AppCount=count;
             if(previousWidth!=appItem.Width){ClearHover(null);NormalizeAttached();ShowFloating(true);host.RelayoutDock();Save();}
         }
-        try{network=NetworkInterface.GetIsNetworkAvailable();}catch{network=false;}
+        try{
+            network=NetworkInterface.GetIsNetworkAvailable();networkWireless=false;
+            if(network)foreach(var nic in NetworkInterface.GetAllNetworkInterfaces())if(nic.OperationalStatus==OperationalStatus.Up&&nic.NetworkInterfaceType==NetworkInterfaceType.Wireless80211){networkWireless=true;break;}
+        }catch{network=false;networkWireless=false;}
         try{PowerStatus p=SystemInformation.PowerStatus;battery=p.BatteryChargeStatus==BatteryChargeStatus.Unknown||(p.BatteryChargeStatus&BatteryChargeStatus.NoSystemBattery)!=0?-1:(int)Math.Round(p.BatteryLifePercent*100);charging=p.PowerLineStatus==PowerLineStatus.Online;}catch{battery=-1;charging=false;}
         foreach(var m in Items)if(m.Window!=null&&m.Window.Visible)m.Window.Invalidate();
         host.Invalidate();
@@ -419,28 +422,14 @@ internal sealed class DockManager : IDisposable {
         using(var b=new SolidBrush(color))using(var format=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap})g.DrawString(s,f,b,r,format);
     }
     private static void Bubble(Graphics g,RectangleF r,Color color){using(var p=Island.Round(r,r.Height/2))using(var b=new SolidBrush(color))g.FillPath(b,p);}
-    private static void StartGlyph(Graphics g,float x,float y,Pen p){
-        for(int i=0;i<4;i++){var r=new RectangleF(x+(i%2)*10,y+(i/2)*10,7,7);using(var path=Island.Round(r,1.8f))g.DrawPath(p,path);}
-    }
-    private static void SoundGlyph(Graphics g,float x,float y,int action,Pen p){
-        g.DrawLines(p,new[]{new PointF(x-11,y-3),new PointF(x-7,y-3),new PointF(x-2,y-8),new PointF(x-2,y+8),new PointF(x-7,y+3),new PointF(x-11,y+3),new PointF(x-11,y-3)});
-        if(action==1){g.DrawLine(p,x+2,y-4,x+9,y+3);g.DrawLine(p,x+9,y-4,x+2,y+3);}
-        else{g.DrawLine(p,x+2,y,x+10,y);if(action==2)g.DrawLine(p,x+6,y-4,x+6,y+4);}
-    }
-    private static void NetworkGlyph(Graphics g,float x,float y,Pen p,bool linked){
-        g.DrawArc(p,x-11,y-4,22,18,225,90);g.DrawArc(p,x-7,y+1,14,12,225,90);g.DrawArc(p,x-3,y+5,6,6,225,90);
-        using(var b=new SolidBrush(p.Color))g.FillEllipse(b,x-1.6f,y+11,3.2f,3.2f);
-        if(!linked)g.DrawLine(p,x-11,y+13,x+11,y-4);
-    }
     internal void Draw(Graphics g,DockItem item,RectangleF box){
         var state=g.Save();g.TranslateTransform(box.X,box.Y);
         g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;g.InterpolationMode=InterpolationMode.HighQualityBicubic;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         float width=box.Width,ratio=width/item.BaseWidth;
-        Color white=Color.FromArgb(240,240,240), muted=Color.FromArgb(165,165,170),chip=Color.FromArgb(39,39,42);
-        using(var pen=new Pen(white,1.65f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
+        Color white=Color.FromArgb(246,246,248), muted=Color.FromArgb(207,207,212),chip=Color.FromArgb(32,255,255,255);
         switch(item.Kind){
-        case DockKind.Start:StartGlyph(g,width/2-8.5f,Height/2-8.5f,pen);break;
+        case DockKind.Start:SystemGlyph.Draw(g,SystemGlyph.Apps,width/2,Height/2,21,21,white);break;
         case DockKind.Apps:
             int count=Math.Min(DockAppLayout.Limit,apps.Apps.Count);IntPtr foreground=host.ActiveAppWindow;
             if(count==0)DrawText(g,"No open apps",tiny,muted,new RectangleF(4,0,width-8,Height));
@@ -449,27 +438,23 @@ internal sealed class DockManager : IDisposable {
                 bool overflow=i>=count,active=!overflow&&apps.Apps[i].Windows.Exists(v=>v.Handle==foreground);
                 bool hovered=hoveredAppItem==item&&hoveredApp==i;
                 if(active||hovered)Bubble(g,new RectangleF(center-slotWidth/2+2,5,slotWidth-4,44),Color.FromArgb(active?55:33,255,255,255));
-                if(overflow){using(var b=new SolidBrush(white))for(int n=-1;n<=1;n++)g.FillEllipse(b,center+n*6-1.6f,25.4f,3.2f,3.2f);continue;}
+                if(overflow){SystemGlyph.Draw(g,SystemGlyph.More,center,27,19,10,white);continue;}
                 var app=apps.Apps[i];float size=Math.Min(30,slotWidth-8);
                 g.DrawImage(app.Icon,new RectangleF(center-size/2,8+(30-size)/2,size,size),new RectangleF(0,0,app.Icon.Width,app.Icon.Height),GraphicsUnit.Pixel);
                 float indicator=active?17:app.Windows.Count>1?10:4;
                 Bubble(g,new RectangleF(center-indicator/2,43,indicator,active?3:2.5f),active?white:Color.FromArgb(195,195,200));
             }break;
         case DockKind.Sound:
-            for(int i=0;i<3;i++){float x=(23.5f+38*i)*ratio,w=35*ratio;Bubble(g,new RectangleF(x-w/2,10,w,34),chip);SoundGlyph(g,x,27,i,pen);}break;
+            for(int i=0;i<3;i++){float x=(23.5f+38*i)*ratio,w=35*ratio;Bubble(g,new RectangleF(x-w/2,10,w,34),chip);SystemGlyph.Media(g,i,x,27,21,white);}break;
         case DockKind.Network:
-            pen.Color=network?white:muted;NetworkGlyph(g,width/2,17,pen,network);
-            DrawText(g,network?"Connected":"Offline",tiny,pen.Color,new RectangleF(2,34,width-4,15));break;
+            int icon=network?(networkWireless?SystemGlyph.Wifi:SystemGlyph.Ethernet):SystemGlyph.Offline;
+            SystemGlyph.Draw(g,icon,width/2,19,23,21,network?white:muted);
+            DrawText(g,network?"Connected":"Offline",tiny,network?white:muted,new RectangleF(2,34,width-4,15));break;
         case DockKind.Power:
-            float centerX=width/2;
-            using(var path=Island.Round(new RectangleF(centerX-12,9,24,13),2.5f))g.DrawPath(pen,path);
-            g.DrawLine(pen,centerX+14,13,centerX+14,18);
-            if(battery>=0){using(var b=new SolidBrush(white))g.FillRectangle(b,centerX-9,12,18*Math.Max(0,Math.Min(100,battery))/100f,7);}
-            if(charging){pen.Color=white;g.DrawLines(pen,new[]{new PointF(centerX+20,7),new PointF(centerX+16,15),new PointF(centerX+23,15),new PointF(centerX+18,24)});}
+            SystemGlyph.Draw(g,SystemGlyph.Battery(battery,charging),width/2,17,29,17,white);
             DrawText(g,battery<0?"—":battery+"%",text,white,new RectangleF(0,26,width,23));break;
         case DockKind.Clock:
             DrawText(g,DateTime.Now.ToString("HH:mm"),text,white,new RectangleF(0,5,width,25));DrawText(g,DateTime.Now.ToString("dd MMM"),tiny,muted,new RectangleF(0,28,width,20));break;
-        }
         }
         g.Restore(state);
     }
@@ -527,7 +512,7 @@ internal sealed class DockFloat:Form {
     internal void EnsureOrder(IntPtr foreground){if(WindowOrder.Raise(this,foreground))SyncGlass();}
     internal void ApplyTheme(){
         if(applyingGlass)return;applyingGlass=true;glassReady=true;
-        try{if(glass==null)glass=new GlassLayer(this);glass.Configure(manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity,manager.Theme.NativeAcrylic);}
+        try{if(glass==null)glass=new GlassLayer(this,UpdateShape);glass.Configure(manager.Theme.Glass,item.OwnStyle?item.Opacity:manager.Theme.Opacity,manager.Theme.NativeAcrylic);}
         finally{applyingGlass=false;}
         UpdateShape();Invalidate();
     }
@@ -544,19 +529,29 @@ internal sealed class DockFloat:Form {
         base.WndProc(ref m);if(m.Msg==0x031E&&glassReady&&!applyingGlass)ApplyTheme();}
     protected override void OnResize(EventArgs e){base.OnResize(e);UpdateShape();}
     private float PanelRadius{get{return manager.Theme.Glass&&!manager.Theme.NativeAcrylic?DockManager.Height/2f:item.OwnStyle?item.Radius:27;}}
-    private void UpdateShape(){if(Width<3||Height<3||manager==null||item==null)return;using(var path=Island.Round(new RectangleF(0,0,Width,Height),PanelRadius*manager.Scale)){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
+    private void UpdateShape(){
+        if(Width<3||Height<3||manager==null||item==null)return;
+        var old=Region;
+        if(glass!=null&&glass.Active){if(old!=null){Region=null;old.Dispose();}return;}
+        using(var path=Island.Round(new RectangleF(0,0,Width,Height),PanelRadius*manager.Scale))Region=new Region(path);
+        if(old!=null)old.Dispose();
+    }
     protected override void OnPaint(PaintEventArgs e){
         if(glass!=null&&glass.Active){RenderGlass();return;}
         base.OnPaint(e);PaintDock(e.Graphics,false,false);
     }
     private void PaintDock(Graphics g,bool layered,bool native){
-        g.SmoothingMode=SmoothingMode.AntiAlias;g.ScaleTransform(manager.Scale,manager.Scale);
+        g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;g.ScaleTransform(manager.Scale,manager.Scale);
         float logicalWidth=Width/manager.Scale;
         Color background=item.OwnStyle?item.Background:manager.Theme.Background,border=item.OwnStyle?item.Border:manager.Theme.Border;
         using(var path=Island.Round(new RectangleF(0.6f,0.6f,logicalWidth-1.2f,DockManager.Height-1.2f),PanelRadius)){
-            if(layered&&native){int tint=manager.Theme.NativeAcrylic?2:115;using(var hit=new SolidBrush(Color.FromArgb(tint,background)))g.FillPath(hit,path);}
-            else {int opacity=item.OwnStyle?item.Opacity:manager.Theme.Opacity;int alpha=layered?Math.Min(224,opacity*255/100):255;using(var b=new LinearGradientBrush(new RectangleF(0,0,logicalWidth,DockManager.Height),Color.FromArgb(alpha,background),Color.FromArgb(alpha,ControlPaint.Dark(background,0.23f)),90f))g.FillPath(b,path);}
-            using(var p=new Pen(layered?GlassEffect.Rim(border):border))g.DrawPath(p,path);
+            int opacity=item.OwnStyle?item.Opacity:manager.Theme.Opacity;
+            if(layered&&!manager.Theme.NativeAcrylic)GlassSurface.Paint(g,path,new RectangleF(.6f,.6f,logicalWidth-1.2f,DockManager.Height-1.2f),background,border,opacity,native);
+            else{
+                if(layered&&native){using(var hit=new SolidBrush(Color.FromArgb(2,background)))g.FillPath(hit,path);}
+                else {int alpha=layered?Math.Min(224,opacity*255/100):255;using(var b=new LinearGradientBrush(new RectangleF(0,0,logicalWidth,DockManager.Height),Color.FromArgb(alpha,background),Color.FromArgb(alpha,ControlPaint.Dark(background,0.23f)),90f))g.FillPath(b,path);}
+                using(var p=new Pen(layered?GlassEffect.Rim(border):border))g.DrawPath(p,path);
+            }
         }
         manager.Draw(g,item,new RectangleF(0,0,logicalWidth,DockManager.Height));
     }

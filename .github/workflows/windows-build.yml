@@ -1,7 +1,7 @@
 name: upyay Windows build
 on:
   push:
-    branches: [main, unified-upyay, adaptive-pill-ui, fusion-modules, dock-edge-icons, glass-motion, glass-shape-fix, true-pill-glass, seamless-dock]
+    branches: [main, unified-upyay, adaptive-pill-ui, fusion-modules, dock-edge-icons, glass-motion, glass-shape-fix, true-pill-glass, seamless-dock, optical-glass-icons]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -20,7 +20,7 @@ jobs:
           "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /utf8output /codepage:65001 /platform:x64 /main:Program /target:winexe /optimize+ /out:dist\upyay.exe /win32icon:Island.ico /resource:Island.ico,Island.ico /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll Island.cs Settings.cs Animation.cs PillUI.cs DockModules.cs GlassEffect.cs VioletOS\VioletOS.cs
           if errorlevel 1 exit /b 1
           if not exist dist\upyay.exe exit /b 1
-      - name: Verify geometry, refresh cadence, fusion outlines, dock edges, motion capsule geometry and compact dock
+      - name: Verify geometry, refresh cadence, fusion outlines, dock edges, motion capsule geometry and compact dock, glass alpha and battery glyphs
         shell: pwsh
         run: |
           $p = Start-Process -FilePath (Join-Path $PWD 'dist\upyay.exe') -ArgumentList '--self-test' -Wait -PassThru

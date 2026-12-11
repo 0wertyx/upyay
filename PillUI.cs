@@ -1,9 +1,56 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
+// The glyphs are the installed Windows vector icon outlines, not bitmap assets.
+internal static class SystemGlyph {
+    internal const int Apps=0xe71d,Moon=0xe708,VolumeDown=0xe993,Mute=0xe74f,VolumeUp=0xe995,
+        Wifi=0xe701,Offline=0xe871,Ethernet=0xe839,Previous=0xe892,Next=0xe893,
+        Play=0xe768,Pause=0xe769,More=0xe712,ChevronDown=0xe70d,ChevronUp=0xe70e;
+    static readonly Dictionary<int,GraphicsPath> paths=new Dictionary<int,GraphicsPath>();
+    static FontFamily family;
+    static FontFamily Family(){
+        if(family!=null)return family;
+        foreach(string name in new[]{"Segoe Fluent Icons","Segoe MDL2 Assets"}){
+            try{family=new FontFamily(name);return family;}catch(ArgumentException){}
+        }
+        family=new FontFamily("Segoe UI");return family;
+    }
+    static GraphicsPath Outline(int code){
+        GraphicsPath p;if(paths.TryGetValue(code,out p))return p;
+        p=new GraphicsPath();
+        try{p.AddString(Char.ConvertFromUtf32(code),Family(),(int)FontStyle.Regular,100,new PointF(0,0),StringFormat.GenericTypographic);}
+        catch(ArgumentException){}
+        if(p.PointCount>0){
+            RectangleF r=p.GetBounds();
+            using(var m=new Matrix()){m.Translate(-r.X-r.Width/2,-r.Y-r.Height/2);p.Transform(m);}
+        }
+        paths[code]=p;return p;
+    }
+    internal static bool HasInk(int code){return Outline(code).PointCount>0;}
+    internal static void Draw(Graphics g,int code,float x,float y,float width,float height,Color color){
+        var p=Outline(code);if(p.PointCount==0)return;
+        var r=p.GetBounds();if(r.Width<=0||r.Height<=0)return;
+        var state=g.Save();
+        g.TranslateTransform(x,y);float scale=Math.Min(width/r.Width,height/r.Height);g.ScaleTransform(scale,scale);
+        using(var brush=new SolidBrush(color))g.FillPath(brush,p);
+        g.Restore(state);
+    }
+    internal static int Battery(int percent,bool charging){
+        if(percent<0)return 0xe996;
+        int n=Math.Max(0,Math.Min(10,(int)Math.Round(percent/10.0,MidpointRounding.AwayFromZero)));
+        if(charging)return n==10?0xea93:n==9?0xe83e:0xe85a+n;
+        return n==10?0xe83f:0xe850+n;
+    }
+    internal static void Media(Graphics g,int action,float x,float y,float size,Color color){
+        if(action==4){Draw(g,Play,x-size*.23f,y,size*.48f,size*.78f,color);Draw(g,Pause,x+size*.24f,y,size*.40f,size*.78f,color);return;}
+        int code=action==0?VolumeDown:action==1?Mute:action==2?VolumeUp:action==3?Previous:Next;
+        Draw(g,code,x,y,size,size,color);
+    }
+}
 internal sealed class PillButton : Button {
     internal static readonly Color Ink=Color.FromArgb(15,15,17);
     internal static readonly Color Surface=Color.FromArgb(29,29,32);
