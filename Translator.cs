@@ -246,15 +246,15 @@ internal static class ForegroundSelection {
 }
 internal sealed class SelectionPopup : PillWindow {
     readonly Label caption;
-    readonly TextBox result;
+    readonly PillTextBox result;
     readonly PillButton close,copy;
     string translated;
     internal SelectionPopup():base("upyay · selected translation",new Size(430,158)){
         ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
-        caption=LabelAt("ONLINE TRANSLATION",16,7,310,25,true);
-        close=Pill("×",386,7,30,26,Hide);
-        result=new TextBox{Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,TabStop=false,BorderStyle=BorderStyle.None,BackColor=PillButton.Ink,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
-        result.SetBounds(16,34,398,80);Controls.Add(result);
+        caption=LabelAt("ONLINE TRANSLATION",16,9,335,25,true);
+        close=Pill("×",378,8,38,30,Hide);
+        result=new PillTextBox{Multiline=true,ReadOnly=true,WordWrap=true,TabStop=false,BorderStyle=BorderStyle.None,BackColor=PillButton.Ink,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
+        result.Attach(this,16,39,398,75);
         copy=Pill("Copy",16,119,80,28,delegate{if(!String.IsNullOrEmpty(translated))try{Clipboard.SetText(translated);}catch{}});
         KeyPreview=false;
     }
@@ -268,9 +268,9 @@ internal sealed class SelectionPopup : PillWindow {
     }
     internal void Present(Rectangle anchor,string title,string text,bool canCopy){
         caption.Text=title;translated=canCopy?text:null;result.Text=text;copy.Visible=canCopy;
-        int h=Math.Max(54,Math.Min(260,TextRenderer.MeasureText(text,result.Font,new Size(398,10000),TextFormatFlags.WordBreak|TextFormatFlags.NoPadding).Height+10));
-        result.SetBounds(16,34,398,h);copy.Top=39+h;
-        Size=new Size(430,Math.Min(340,49+h+(canCopy?28:0)));
+        int h=Math.Max(48,Math.Min(250,TextRenderer.MeasureText(text,result.Font,new Size(385,10000),TextFormatFlags.WordBreak|TextFormatFlags.NoPadding).Height+10));
+        result.SetFrame(16,43,398,h);copy.Top=49+h;
+        Size=new Size(430,Math.Min(342,59+h+(canCopy?28:0)));
         Bounds=Position(anchor,Size,Screen.FromRectangle(anchor).WorkingArea);
         if(!Visible)Show();Invalidate();
     }
@@ -372,7 +372,7 @@ internal sealed class LiveSelectController:IDisposable {
 }
 internal sealed class TranslatorWindow : PillWindow {
     readonly TextBox input,output;
-    readonly ComboBox source,target;
+    readonly PillChoice source,target;
     readonly Label status;
     readonly PillButton liveButton,autoButton;
     readonly LiveSelectController live;
@@ -403,13 +403,10 @@ internal sealed class TranslatorWindow : PillWindow {
         live.Changed+=RefreshLive;RefreshLive();
         VisibleChanged+=delegate{if(!Visible){debounce.Stop();if(request!=null)request.Cancel();}};
     }
-    ComboBox Combo(int x,int y,int w){
-        var c=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=PillButton.Surface,ForeColor=PillButton.White,IntegralHeight=false,DropDownHeight=210};
-        c.SetBounds(x,y,w,30);Controls.Add(c);return c;
-    }
+    PillChoice Combo(int x,int y,int w){var choice=new PillChoice();choice.SetBounds(x,y,w,34);Controls.Add(choice);return choice;}
     TextBox Editor(int x,int y,int w,int h,bool readOnly){
-        var t=new TextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,ScrollBars=ScrollBars.Vertical,MaxLength=8000,BorderStyle=BorderStyle.FixedSingle,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
-        t.SetBounds(x,y,w,h);Controls.Add(t);return t;
+        var t=new PillTextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,MaxLength=8000,BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
+        t.Attach(this,x,y,w,h);return t;
     }
     TranslationLanguage From{get{return source.SelectedItem as TranslationLanguage;}} TranslationLanguage To{get{return target.SelectedItem as TranslationLanguage;}}
     bool Consent(string description){
@@ -575,7 +572,7 @@ internal sealed class TyperDestination {
 }
 internal sealed class LiveTyperWindow : PillWindow {
     readonly TextBox input,output;
-    readonly ComboBox source,target;
+    readonly PillChoice source,target;
     readonly Label status,spellingStatus,outputLabel;
     readonly PillButton insertButton,copyButton,modeButton;
     readonly PillButton[] suggestions=new PillButton[4];
@@ -617,13 +614,10 @@ internal sealed class LiveTyperWindow : PillWindow {
         VisibleChanged+=delegate{if(!Visible){spellVersion++;spellingTimer.Stop();ClearSuggestions();if(!inserting){debounce.Stop();if(request!=null)request.Cancel();}}};
         UpdateMode();UpdateActions();
     }
-    ComboBox Combo(int x,int y,int width){
-        var box=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=PillButton.Surface,ForeColor=PillButton.White,IntegralHeight=false,DropDownHeight=210};
-        box.SetBounds(x,y,width,30);Controls.Add(box);return box;
-    }
+    PillChoice Combo(int x,int y,int w){var choice=new PillChoice();choice.SetBounds(x,y,w,34);Controls.Add(choice);return choice;}
     TextBox Editor(int x,int y,int w,int h,bool readOnly){
-        var box=new TextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,ScrollBars=ScrollBars.Vertical,MaxLength=8000,BorderStyle=BorderStyle.FixedSingle,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
-        box.SetBounds(x,y,w,h);Controls.Add(box);return box;
+        var box=new PillTextBox{Multiline=true,ReadOnly=readOnly,WordWrap=true,MaxLength=8000,BorderStyle=BorderStyle.None,BackColor=PillButton.Surface,ForeColor=PillButton.White,Font=new Font("Segoe UI",11)};
+        box.Attach(this,x,y,w,h);return box;
     }
     TranslationLanguage Chosen{get{return source.SelectedItem as TranslationLanguage;}}
     TranslationLanguage From{get{

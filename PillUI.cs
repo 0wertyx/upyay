@@ -51,7 +51,7 @@ internal static class SystemGlyph {
         Draw(g,code,x,y,size,size,color);
     }
 }
-internal sealed class PillButton : Button {
+internal class PillButton : Button {
     internal static readonly Color Ink=Color.FromArgb(15,15,17);
     internal static readonly Color Surface=Color.FromArgb(29,29,32);
     internal static readonly Color Edge=Color.FromArgb(62,62,68);
@@ -83,21 +83,86 @@ internal sealed class PillButton : Button {
         }
         var flags=TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
         flags|=TextAlign==ContentAlignment.MiddleLeft?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter;
-        var textBounds=new Rectangle(Padding.Left+5,1,Math.Max(1,Width-Padding.Horizontal-10),Height-2);
+        int iconWidth=Image==null?0:30;if(Image!=null)g.DrawImage(Image,new Rectangle(12,(Height-24)/2,24,24));
+        var textBounds=new Rectangle(Padding.Left+5+iconWidth,1,Math.Max(1,Width-Padding.Horizontal-10-iconWidth),Height-2);
         TextRenderer.DrawText(g,Text,Font,textBounds,Enabled?fg:selected?Ink:Color.Gray,flags);
     }
 }
+internal sealed class PillSlider : Control {
+    readonly int min,max;int value;bool held;
+    internal event Action<int> Changed;
+    internal PillSlider(int min,int max,int value){this.min=min;this.max=max;this.value=Math.Max(min,Math.Min(max,value));SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable,true);TabStop=true;Cursor=Cursors.Hand;AccessibleRole=AccessibleRole.Slider;}
+    internal int Value{get{return value;}set{int n=Math.Max(min,Math.Min(max,value));if(n==this.value)return;this.value=n;Invalidate();}}
+    internal static int Map(int x,int width,int min,int max){return Math.Max(min,Math.Min(max,min+(int)Math.Round((max-min)*Math.Max(0,Math.Min(1,(x-8)/(double)Math.Max(1,width-16)))));}
+    void SetUser(int n){int old=Value;Value=n;if(old!=Value&&Changed!=null)Changed(Value);}
+    protected override bool IsInputKey(Keys key){return key==Keys.Left||key==Keys.Right||key==Keys.Home||key==Keys.End||base.IsInputKey(key);}
+    protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(e.KeyCode==Keys.Left)SetUser(Value-1);else if(e.KeyCode==Keys.Right)SetUser(Value+1);else if(e.KeyCode==Keys.Home)SetUser(min);else if(e.KeyCode==Keys.End)SetUser(max);else return;e.Handled=true;}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left){Focus();held=true;Capture=true;SetUser(Map(e.X,Width,min,max));}}
+    protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(held)SetUser(Map(e.X,Width,min,max));}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);held=false;Capture=false;}
+    protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture)held=false;}
+    protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Parent==null?PillButton.Ink:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;float w=Math.Max(1,Width-16),y=Height/2f,x=8+w*(Value-min)/Math.Max(1f,max-min);
+        using(var path=Island.Round(new RectangleF(8,y-4,w,8),4))using(var b=new SolidBrush(PillButton.Edge))g.FillPath(b,path);
+        if(x>8)using(var path=Island.Round(new RectangleF(8,y-4,x-8,8),4))using(var b=new SolidBrush(Color.FromArgb(188,163,255)))g.FillPath(b,path);
+        using(var b=new SolidBrush(PillButton.White))g.FillEllipse(b,x-6,y-6,12,12);
+        if(Focused)using(var p=new Pen(Color.FromArgb(188,163,255)))g.DrawEllipse(p,x-7,y-7,14,14);
+    }
+}
+internal sealed class PillChoice:PillButton {
+    internal readonly List<object> Items=new List<object>();int index=-1;
+    internal event EventHandler SelectedIndexChanged;
+    internal object SelectedItem{get{return index>=0&&index<Items.Count?Items[index]:null;}}
+    internal int SelectedIndex{get{return index;}set{int n=value>=0&&value<Items.Count?value:-1;if(n==index)return;index=n;Text=SelectedItem==null?"Select ›":SelectedItem.ToString()+"  ⌄";if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);}}
+    internal PillChoice(){Click+=delegate{Choose();};TextAlign=ContentAlignment.MiddleLeft;Padding=new Padding(8,0,8,0);}
+    void Choose(){
+        int chosen=-1,page=Math.Max(0,index/7);var anchor=PointToScreen(new Point(Width/2,Height/2));
+        using(var dialog=new QuickPanel("Language",new Size(300,416),anchor)){
+            var rows=new PillButton[7];Action update=delegate{for(int j=0;j<rows.Length;j++){int pos=page*7+j;rows[j].Visible=pos<Items.Count;if(pos<Items.Count){rows[j].Text=Items[pos].ToString();rows[j].Selected=pos==index;}}};
+            for(int j=0;j<rows.Length;j++){int slot=j;rows[j]=dialog.Pill("",18,62+j*43,264,38,delegate{chosen=page*7+slot;dialog.DialogResult=DialogResult.OK;});}
+            dialog.Pill("‹",18,370,125,34,delegate{page=Math.Max(0,page-1);update();});dialog.Pill("›",157,370,125,34,delegate{if((page+1)*7<Items.Count)page++;update();});
+            update();if(dialog.ShowDialog(FindForm())==DialogResult.OK&&chosen>=0)SelectedIndex=chosen;
+        }
+    }
+}
+internal sealed class PillTextBox:TextBox {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr w,IntPtr l);
+    Track track;
+    int count=1,first,visibleLines=1;
+    Rectangle frame;
+    internal PillTextBox(){ScrollBars=ScrollBars.None;}
+    internal void Attach(Control parent,int x,int y,int w,int h){
+        track=new Track(this);parent.Controls.Add(this);parent.Controls.Add(track);SetFrame(x,y,w,h);
+    }
+    internal void SetFrame(int x,int y,int w,int h){frame=new Rectangle(x,y,w,h);SetBounds(x,y,Math.Max(1,w-13),h);if(track!=null){track.SetBounds(x+w-11,y,10,h);track.BackColor=BackColor;UpdateTrack();}}
+    void UpdateTrack(){if(track==null||!IsHandleCreated)return;int n=Math.Max(1,SendMessage(Handle,0xBA,IntPtr.Zero,IntPtr.Zero).ToInt32());int f=Math.Max(0,SendMessage(Handle,0xCE,IntPtr.Zero,IntPtr.Zero).ToInt32());int v=Math.Max(1,(Height-3)/Math.Max(1,Font.Height));if(n==count&&f==first&&v==visibleLines)return;count=n;first=f;visibleLines=v;track.Invalidate();}
+    void ScrollTo(int line){if(!IsHandleCreated)return;UpdateTrack();int delta=Math.Max(0,Math.Min(Math.Max(0,count-visibleLines),line))-first;if(delta!=0)SendMessage(Handle,0xB6,IntPtr.Zero,new IntPtr(delta));UpdateTrack();}
+    protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);UpdateTrack();}
+    protected override void OnMouseWheel(MouseEventArgs e){ScrollTo(first-3*Math.Sign(e.Delta));}
+    protected override void WndProc(ref Message m){base.WndProc(ref m);if(m.Msg==0x0F||m.Msg==0x115||m.Msg==0x101||m.Msg==0x0202||m.Msg==0x020A)UpdateTrack();}
+    protected override void Dispose(bool disposing){if(disposing&&track!=null){track.Dispose();track=null;}base.Dispose(disposing);}
+    sealed class Track:Control{
+        readonly PillTextBox owner;bool dragging;
+        internal Track(PillTextBox owner){this.owner=owner;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);Cursor=Cursors.Hand;TabStop=false;}
+        protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(BackColor);if(owner.count<=owner.visibleLines||Height<8)return;g.SmoothingMode=SmoothingMode.AntiAlias;float h=Math.Max(15,Height*owner.visibleLines/(float)owner.count),y=(Height-h)*owner.first/Math.Max(1,owner.count-owner.visibleLines);
+            using(var path=Island.Round(new RectangleF(3,0,4,Height),2))using(var b=new SolidBrush(PillButton.Surface))g.FillPath(b,path);
+            using(var path=Island.Round(new RectangleF(2,y,6,h),3))using(var b=new SolidBrush(Color.FromArgb(134,126,150)))g.FillPath(b,path);
+        }
+        void MoveTo(int y){owner.ScrollTo((int)Math.Round((owner.count-owner.visibleLines)*Math.Max(0,Math.Min(1,y/(double)Math.Max(1,Height)))));}
+        protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left){dragging=true;Capture=true;MoveTo(e.Y);}}
+        protected override void OnMouseMove(MouseEventArgs e){if(dragging)MoveTo(e.Y);}
+        protected override void OnMouseUp(MouseEventArgs e){dragging=false;Capture=false;}
+        protected override void OnMouseCaptureChanged(EventArgs e){if(!Capture)dragging=false;base.OnMouseCaptureChanged(e);}
+        protected override void OnMouseWheel(MouseEventArgs e){owner.ScrollTo(owner.first-3*Math.Sign(e.Delta));}
+    }
+}
 internal class PillWindow : Form {
-    readonly FramePump fade;
-    readonly Stopwatch animationClock=new Stopwatch();
     Point dragMouse,dragForm; bool dragging;
     internal PillWindow(string caption,Size size) {
         Text=caption; FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi; ClientSize=size; BackColor=PillButton.Ink; ForeColor=PillButton.White;
         Font=new Font("Segoe UI",10); DoubleBuffered=true; KeyPreview=true;
-        Opacity=0.02;
-        fade=new FramePump(this,delegate{Opacity=0.02+0.98*Island.Smooth(animationClock.Elapsed.TotalMilliseconds/180);if(Opacity>=1)fade.Stop();});
-        Shown+=delegate{animationClock.Restart();fade.Start();};
+        Opacity=1;
+        
         KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Escape){Close();e.Handled=true;}};
     }
     protected override void OnResize(EventArgs e) {
@@ -114,6 +179,9 @@ internal class PillWindow : Form {
         var button=new PillButton{Text=text,Selected=selected};button.SetBounds(x,y,w,h);
         button.Click+=delegate{action();};Controls.Add(button);return button;
     }
+    internal PillSlider Slider(int x,int y,int w,int h,int min,int max,int value,Action<int> change){
+        var slider=new PillSlider(min,max,value);slider.SetBounds(x,y,w,h);slider.Changed+=change;Controls.Add(slider);return slider;
+    }
     internal void Header(string title,int width) {
         var label=LabelAt(title,20,13,width-100,44);label.Font=new Font(Font.FontFamily,15,FontStyle.Bold);
         label.MouseDown+=delegate(object s,MouseEventArgs e){if(e.Button==MouseButtons.Left){dragging=true;dragMouse=Cursor.Position;dragForm=Location;label.Capture=true;}};
@@ -123,7 +191,6 @@ internal class PillWindow : Form {
         Pill("×",width-67,14,47,40,Close);
     }
     protected override void OnPaint(PaintEventArgs e) {base.OnPaint(e);if(Width<3||Height<3)return;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Island.Round(new RectangleF(0.7f,0.7f,Width-1.4f,Height-1.4f),23))using(var pen=new Pen(PillButton.Edge))e.Graphics.DrawPath(pen,path);}
-    protected override void Dispose(bool disposing) {if(disposing&&fade!=null)fade.Dispose();base.Dispose(disposing);}
 }
 internal sealed class PillNotice : PillWindow {
     private PillNotice(string title,string message):base(title,new Size(440,200)) {

@@ -74,27 +74,24 @@ internal sealed class AppearanceDialog : PillWindow {
     readonly Action<AppearanceSettings> apply;
     readonly PillButton[] positions=new PillButton[3];
     readonly Label state,hz;
-    readonly PillButton topHide,glassButton,taskbarHide,taskbarAdmin,radiusValue,opacityValue;
+    readonly PillButton topHide,glassButton,taskbarHide,taskbarAdmin;
+    readonly Label radiusValue,opacityValue;readonly PillSlider radiusSlider,opacitySlider;
     readonly TextBox backgroundHex,borderHex;
     int position,radius,opacity;
     bool hide,glass,nativeAcrylic;
     internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply,Action showModules,Action showDockAppearance):base("upyay · Control center",new Size(570,654)) {
         this.apply=apply;
-        Header("Control center",570);
+        Header("Settings · upyay",570);
         hz=LabelAt("",20,61,355,24,true);
         Pill("Dock settings",385,56,165,36,showModules);
-        LabelAt("UPYAY TOP PANEL",20,94,530,25,true);
+        LabelAt("01  /  TOP PANEL",20,94,530,25,true);
         LabelAt("Position",20,126,120,35);
         string[] labels={"Left","Center","Right"};
         for(int i=0;i<3;i++){int index=i;positions[i]=Pill(labels[i],148+i*136,126,130,35,delegate{position=index;RefreshPanel();});}
         LabelAt("Corner radius",20,174,120,34);
-        Pill("−",148,174,51,34,delegate{radius=Math.Max(4,radius-1);RefreshPanel();});
-        radiusValue=Pill("",205,174,80,34,delegate{},true);radiusValue.TabStop=false;radiusValue.Enabled=false;
-        Pill("+",291,174,51,34,delegate{radius=Math.Min(27,radius+1);RefreshPanel();});
+        radiusValue=LabelAt("",297,174,61,34);radiusSlider=Slider(148,174,145,34,4,27,settings.Radius,n=>{radius=n;RefreshPanel();});
         LabelAt("Opacity / tint",20,218,120,34);
-        Pill("−",148,218,51,34,delegate{opacity=Math.Max(55,opacity-5);RefreshPanel();});
-        opacityValue=Pill("",205,218,80,34,delegate{},true);opacityValue.TabStop=false;opacityValue.Enabled=false;
-        Pill("+",291,218,51,34,delegate{opacity=Math.Min(100,opacity+5);RefreshPanel();});
+        opacityValue=LabelAt("",297,218,61,34);opacitySlider=Slider(148,218,145,34,55,100,settings.Opacity,n=>{opacity=n;RefreshPanel();});
         topHide=Pill("",364,174,186,34,delegate{hide=!hide;RefreshPanel();});
         glassButton=Pill("",364,218,186,34,delegate{if(!glass){glass=true;nativeAcrylic=false;}else if(!nativeAcrylic){nativeAcrylic=true;}else{glass=false;nativeAcrylic=false;}RefreshPanel();});
         LabelAt("Background",20,266,120,34);
@@ -109,10 +106,10 @@ internal sealed class AppearanceDialog : PillWindow {
         AddSwatch(borderHex,311,310,Color.FromArgb(220,220,224));
         AddSwatch(borderHex,358,310,Color.FromArgb(156,119,255));
         AddSwatch(borderHex,405,310,Color.FromArgb(92,166,183));
-        LabelAt("UPYAY DOCK · INDEPENDENT",20,359,530,25,true);
+        LabelAt("02  /  CUSTOM DOCK",20,359,530,25,true);
         Pill("Layout & icons",20,390,255,41,showModules);
         Pill("Color & glass",285,390,265,41,showDockAppearance);
-        LabelAt("WINDOWS TASKBAR · OPTIONAL",20,447,530,25,true);
+        LabelAt("03  /  WINDOWS TASKBAR (OPTIONAL)",20,447,530,25,true);
         taskbarHide=Pill("Automatic hiding",20,477,304,41,delegate{ToggleTaskbar(false);});
         taskbarAdmin=Pill("Toggle via admin (UAC)",334,477,216,41,delegate{ToggleTaskbar(true);});
         LabelAt("Native bar remains recoverable. The admin helper changes only auto-hide.",20,523,530,37,true);
@@ -145,7 +142,7 @@ internal sealed class AppearanceDialog : PillWindow {
     }
     private void RefreshPanel(){
         for(int i=0;i<3;i++)positions[i].Selected=i==position;
-        radiusValue.Text=radius+" px";opacityValue.Text=opacity+"%";
+        radiusSlider.Value=radius;opacitySlider.Value=opacity;radiusValue.Text=radius+" px";opacityValue.Text=opacity+"%";
         topHide.Text="Panel auto-hide: "+(hide?"ON":"OFF");topHide.Selected=hide;
         glassButton.Text=!glass?"Glass: OFF":nativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=glass;
     }
