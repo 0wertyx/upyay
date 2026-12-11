@@ -62,8 +62,8 @@ internal static class GlassSurface {
     internal static void Paint(Graphics g,GraphicsPath shape,RectangleF rect,Color background,Color rim,int opacity,bool native){
         if(rect.Width<3||rect.Height<3)return;
         var state=g.Save();g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
-        int top=native?Math.Max(55,(int)(96*opacity/100f)):Math.Min(218,opacity*220/100);
-        int bottom=native?Math.Max(top,(int)(126*opacity/100f)):Math.Min(232,top+14);
+        int top=native?Math.Max(55,(int)(96*opacity/100f)):Math.Max(115,Math.Min(201,opacity*202/100));
+        int bottom=native?Math.Max(top,(int)(126*opacity/100f)):Math.Min(220,top+14);
         using(var b=new LinearGradientBrush(rect,Color.FromArgb(top,background),Color.FromArgb(bottom,ControlPaint.Dark(background,.12f)),90f))g.FillPath(b,shape);
         PaintOptics(g,shape,rect,rim);
         g.Restore(state);
@@ -235,6 +235,9 @@ internal sealed class GlassLayer:IDisposable {
         int next=enabled?(style|0x80000):(style&~0x80000);
         if(next!=style)SetWindowLong(hwnd,-20,next);
     }
+    // The default pill is a single premultiplied surface: its optical tint and
+    // foreground cannot be separated by a compositor z-order change.
+    internal static bool UsesSeparateBackdrop(bool system,bool backdrop){return system&&backdrop;}
     internal void Configure(bool requested,int opacity,bool system,bool backdrop=true){
         if(disposed)return;
         if(!requested){Disable();owner.Opacity=opacity/100.0;updateShape();return;}
@@ -243,7 +246,7 @@ internal sealed class GlassLayer:IDisposable {
         owner.Opacity=1;owner.AllowTransparency=false;installed=owner.Handle;
         // Clear legacy uniform opacity first; ULW requires a fresh layered style.
         SetLayered(false);SetLayered(true);Active=true;updateShape();
-        if(!drawBackdrop)return;
+        if(!UsesSeparateBackdrop(systemAcrylic,drawBackdrop))return;
         header=new GlassBackdrop(systemAcrylic);
         Native=header.Prepare();
         if(!Native){header.Dispose();header=null;}
@@ -273,13 +276,13 @@ internal sealed class GlassLayer:IDisposable {
         bitmap=new Bitmap(w,h,w*4,PixelFormat.Format32bppPArgb,bits);width=w;height=h;return true;
     }
     // Do not reorder or resize a native surface on unchanged animation frames.
-    void PositionBackdrop(GlassBackdrop window,IntPtr after,Rectangle bounds){
+    bool PositionBackdrop(GlassBackdrop window,IntPtr after,Rectangle bounds){
         if(window.TopMost!=owner.TopMost)window.TopMost=owner.TopMost;
         if(!window.Visible){window.Bounds=bounds;window.Show();}
         bool geometry=window.Bounds!=bounds,order=GetWindow(after,2)!=window.Handle;
-        if(!geometry&&!order)return;
+        if(!geometry&&!order)return true;
         uint flags=0x10|0x40;if(!geometry)flags|=0x1|0x2;if(!order)flags|=0x4;
-        SetWindowPos(window.Handle,after,bounds.X,bounds.Y,bounds.Width,bounds.Height,flags);
+        return SetWindowPos(window.Handle,after,bounds.X,bounds.Y,bounds.Width,bounds.Height,flags)&&GetWindow(after,2)==window.Handle;
     }
     internal void Sync(Rectangle top,Rectangle extension,float radius,byte alpha=255){
         if(!Active||!Native||!owner.Visible||alpha==0){HideBackdrops();return;}
@@ -290,17 +293,18 @@ internal sealed class GlassLayer:IDisposable {
             if(!header.Shape(top,extension,radius)){Native=false;HideBackdrops();return;}
             // One host backdrop window, two disjoint clips: no overlapping glass surfaces.
             Rectangle all=extension.IsEmpty?top:Rectangle.Union(top,extension);
-            PositionBackdrop(header,owner.Handle,all);
+            if(!PositionBackdrop(header,owner.Handle,all))FallbackBackdrop();
             return;
         }
         if(!header.Shape(top,Rectangle.Empty,radius)||(!extension.IsEmpty&&!body.Shape(extension,Rectangle.Empty,radius))){Native=false;HideBackdrops();return;}
-        PositionBackdrop(header,owner.Handle,top);
+        if(!PositionBackdrop(header,owner.Handle,top)){FallbackBackdrop();return;}
         if(body!=null){
             if(extension.IsEmpty)body.Hide();else{
-                PositionBackdrop(body,header.Handle,extension);
+                if(!PositionBackdrop(body,header.Handle,extension))FallbackBackdrop();
             }
         }
     }
+    private void FallbackBackdrop(){Native=false;HideBackdrops();if(owner.Visible)owner.Invalidate();}
     internal void HideBackdrops(){if(header!=null&&header.Visible)header.Hide();if(body!=null&&body.Visible)body.Hide();}
     internal void Queue(Action render){
         if(!Active||queued||disposed||!owner.IsHandleCreated)return;

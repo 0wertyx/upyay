@@ -259,7 +259,7 @@ internal sealed class DockManager : IDisposable {
             dialog.LabelAt("Independent floating appearance, saved in the upyay profile.",20,64,470,40,true);
             var theme=profile.Theme.Copy();bool dirty=false,ready=false;var autosave=new Timer{Interval=300};Action schedule=delegate{if(!ready)return;dirty=true;autosave.Stop();autosave.Start();};PillButton glassButton=null;Label radiusLabel=null,opacityLabel=null;PillSlider radiusSlider=null,opacitySlider=null;
             Action refresh=delegate{
-                glassButton.Text=!theme.Glass?"Glass: OFF":theme.NativeAcrylic?"Glass: Windows":"Glass: PILL";glassButton.Selected=theme.Glass;
+                glassButton.Text=!theme.Glass?"Glass: OFF":theme.NativeAcrylic?"Glass: Acrylic":"Glass: Stable pill";glassButton.Selected=theme.Glass;
                 radiusSlider.Value=theme.Radius;opacitySlider.Value=theme.Opacity;radiusLabel.Text=theme.Glass&&!theme.NativeAcrylic?"Pill":theme.Radius+" px";
                 opacityLabel.Text=theme.Opacity+"%";schedule();
             };
