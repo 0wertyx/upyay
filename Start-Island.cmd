@@ -8,7 +8,7 @@ if not exist "%CSC%" (
   pause
   exit /b 1
 )
-"%CSC%" /nologo /utf8output /codepage:65001 /platform:x64 /main:Program /target:winexe /optimize+ /out:upyay.exe /win32icon:Island.ico /resource:Island.ico,Island.ico /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll" /r:"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll" /r:"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" QuickPanels.cs Translator.cs Island.cs Settings.cs Animation.cs PillUI.cs DockModules.cs BottomDock.cs GlassEffect.cs VioletOS\VioletOS.cs
+"%CSC%" /nologo /utf8output /codepage:65001 /platform:x64 /main:Program /target:winexe /optimize+ /out:upyay.exe /win32icon:Island.ico /resource:Island.ico,Island.ico /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll" /r:"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll" /r:"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" QuickPanels.cs Translator.cs Island.cs Settings.cs Animation.cs PillUI.cs DockModules.cs NativeTaskbarStyle.cs GlassEffect.cs VioletOS\VioletOS.cs
 if errorlevel 1 (
   echo Build failed. Close the previous Island instance before starting a new build.
   pause

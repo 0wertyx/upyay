@@ -132,13 +132,12 @@ namespace VioletOS {
                     if(!window.IsDisposed)return 61;
                 }
             }
-            Rectangle splitApps,splitTray;
-            var splitWork=new Rectangle(-1920,0,1920,1080);
-            if(!SplitDockLayout.Place(splitWork,1f,24,out splitApps,out splitTray)||splitApps.IntersectsWith(splitTray)||!splitWork.Contains(splitApps)||!splitWork.Contains(splitTray)||splitApps.Bottom!=1070)return 62;
-            if(!SplitDockLayout.Place(new Rectangle(0,0,1280,720),1.25f,40,out splitApps,out splitTray)||splitApps.IntersectsWith(splitTray)||splitTray.Right>1280)return 63;
-            if(SplitDockLayout.Place(new Rectangle(0,0,300,200),1f,10,out splitApps,out splitTray))return 64;
-            if(!SplitDockLayout.Place(new Rectangle(0,0,1920,1080),1f,4,out splitApps,out splitTray)||splitApps.Width!=270||splitApps.Left!=(1920-270)/2)return 65;
-            if(!SplitDockLayout.Place(new Rectangle(0,0,1920,1080),1.25f,4,out splitApps,out splitTray)||splitApps.Width!=338)return 66;
+            var bar=new Rectangle(0,1000,1920,48);
+            var nativeControls=new List<Rectangle>{new Rectangle(500,1007,42,34),new Rectangle(550,1007,42,34),new Rectangle(600,1007,42,34),new Rectangle(1700,1007,42,34),new Rectangle(1750,1007,42,34),new Rectangle(1800,1007,90,34)};
+            List<Rectangle> nativeRegions;
+            if(!NativeTaskbarLayout.TryLayout(bar,nativeControls,out nativeRegions)||nativeRegions.Count!=2||nativeRegions[0].IntersectsWith(nativeRegions[1]))return 62;
+            foreach(var nativeControl in nativeControls){var local=new Rectangle(nativeControl.X-bar.X,nativeControl.Y-bar.Y,nativeControl.Width,nativeControl.Height);if(!nativeRegions.Exists(r=>r.Contains(local)))return 63;}
+            if(NativeTaskbarLayout.TryLayout(bar,new List<Rectangle>{new Rectangle(5,1000,1910,48)},out nativeRegions))return 64;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
