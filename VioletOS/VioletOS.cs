@@ -138,6 +138,10 @@ namespace VioletOS {
             if(!NativeTaskbarLayout.TryLayout(bar,nativeControls,out nativeRegions)||nativeRegions.Count!=2||nativeRegions[0].IntersectsWith(nativeRegions[1]))return 62;
             foreach(var nativeControl in nativeControls){var local=new Rectangle(nativeControl.X-bar.X,nativeControl.Y-bar.Y,nativeControl.Width,nativeControl.Height);if(!nativeRegions.Exists(r=>r.Contains(local)))return 63;}
             if(NativeTaskbarLayout.TryLayout(bar,new List<Rectangle>{new Rectangle(5,1000,1910,48)},out nativeRegions))return 64;
+            if(!NativeTaskbarLayout.IsFullRegion(new Rectangle(0,0,1920,48),new Size(1920,48)))return 65;
+            if(!NativeTaskbarLayout.IsFullRegion(new Rectangle(0,1,1920,47),new Size(1920,48)))return 66;
+            if(NativeTaskbarLayout.IsFullRegion(new Rectangle(400,0,1000,48),new Size(1920,48)))return 67;
+            if(NativeTaskbarLayout.IsFullRegion(new Rectangle(0,0,1920,20),new Size(1920,48)))return 68;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
