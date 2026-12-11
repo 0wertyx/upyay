@@ -46,7 +46,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
     [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dest,IntPtr a,IntPtr b,int mode);
     [DllImport("gdi32.dll")] static extern bool EqualRgn(IntPtr a,IntPtr b);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
-    sealed class Sample {internal IntPtr Window;internal uint Pid;internal Rectangle Bar;internal List<Rectangle> Regions;}
+    sealed class Sample {internal IntPtr Window;internal uint Pid;internal Rectangle Bar;internal List<Rectangle> Regions;internal string Failure;}
     Task<Sample> pending;
     Sample current;
     bool enabled,disposed,announced;
@@ -61,18 +61,20 @@ internal sealed class NativeTaskbarStyle : IDisposable {
     static uint Pid(IntPtr window){uint id;GetWindowThreadProcessId(window,out id);return id;}
     static bool IsCurrent(Sample s){return s!=null&&s.Window!=IntPtr.Zero&&FindWindow("Shell_TrayWnd",null)==s.Window&&Pid(s.Window)==s.Pid;}
     static bool NativeVisible(){return WindowsTaskbar.IsHidden()==false;}
+    static Sample Fail(string reason){return new Sample{Failure=reason};}
     static Sample Inspect(){
         try{
-            if(!NativeVisible())return null;
-            IntPtr hwnd=FindWindow("Shell_TrayWnd",null);if(hwnd==IntPtr.Zero)return null;
+            if(!NativeVisible())return Fail("N01: Windows taskbar auto-hide is enabled or unavailable.");
+            IntPtr hwnd=FindWindow("Shell_TrayWnd",null);if(hwnd==IntPtr.Zero)return Fail("N02: Windows taskbar window was not found.");
             Rectangle bar=Bounds(hwnd);
-            if(bar.Width<650||bar.Height<28||bar.Height>100)return null;
+            if(bar.Width<650||bar.Height<28||bar.Height>100)return Fail("N03: Unsupported taskbar size: "+bar.Width+" × "+bar.Height+" px.");
             var root=AutomationElement.FromHandle(hwnd);
-            if(root==null)return null;
+            if(root==null)return Fail("N04: Windows accessibility provider is unavailable.");
             var controls=new List<Rectangle>();bool start=false;
             var cache=new CacheRequest();
             cache.Add(AutomationElement.BoundingRectangleProperty);cache.Add(AutomationElement.IsOffscreenProperty);
             cache.Add(AutomationElement.AutomationIdProperty);cache.Add(AutomationElement.ClassNameProperty);
+            cache.Add(AutomationElement.ControlTypeProperty);cache.Add(AutomationElement.NameProperty);
             var condition=new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.SplitButton),
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.CheckBox),
@@ -84,7 +86,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
                 new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Hyperlink));
             using(cache.Activate()){
                 var items=root.FindAll(TreeScope.Descendants,condition);
-                if(items.Count>350)return null;
+                if(items.Count>350)return Fail("N05: Too many accessibility elements ("+items.Count+").");
                 foreach(AutomationElement item in items){
                     if(item.Cached.IsOffscreen)continue;
                     var r=item.Cached.BoundingRectangle;
@@ -93,16 +95,22 @@ internal sealed class NativeTaskbarStyle : IDisposable {
                     var rect=Rectangle.FromLTRB((int)Math.Floor(r.Left),(int)Math.Floor(r.Top),(int)Math.Ceiling(r.Right),(int)Math.Ceiling(r.Bottom));
                     if(!bar.IntersectsWith(rect))continue;
                     // If a reported actionable control crosses the bar boundary, do not risk clipping it.
-                    if(!bar.Contains(rect))return null;
+                    if(!bar.Contains(rect)){
+                        Rectangle tolerance=bar;tolerance.Inflate(2,2);
+                        if(!tolerance.Contains(rect))return Fail("N06: A control extends outside the taskbar ("+rect.Width+" × "+rect.Height+" px).");
+                        rect.Intersect(bar);
+                    }
                     string id=item.Cached.AutomationId??"",cls=item.Cached.ClassName??"";
                     if(id.Equals("Start",StringComparison.OrdinalIgnoreCase)||id.IndexOf("StartButton",StringComparison.OrdinalIgnoreCase)>=0||cls.IndexOf("StartButton",StringComparison.OrdinalIgnoreCase)>=0)start=true;
+                    else if(item.Cached.ControlType==ControlType.Button){string name=item.Cached.Name??"";if(name=="Start"||name=="Пуск"||name=="Початок"||name=="Start menu"||name=="Menu Start")start=true;}
                     controls.Add(rect);
                 }
             }
             List<Rectangle> regions;
-            if(!start||!NativeTaskbarLayout.TryLayout(bar,controls,out regions))return null;
+            if(!start)return Fail("N07: Start button was not identified. Controls detected: "+controls.Count+".");
+            if(!NativeTaskbarLayout.TryLayout(bar,controls,out regions))return Fail("N08: App/tray groups could not be separated. Controls detected: "+controls.Count+".");
             return new Sample{Window=hwnd,Pid=Pid(hwnd),Bar=bar,Regions=regions};
-        }catch{return null;}
+        }catch(Exception ex){return Fail("N09: Accessibility query failed ("+ex.GetType().Name+").");}
     }
     static IntPtr RegionFor(List<Rectangle> regions){
         IntPtr full=CreateRectRgn(0,0,0,0);if(full==IntPtr.Zero)return IntPtr.Zero;
@@ -163,16 +171,18 @@ internal sealed class NativeTaskbarStyle : IDisposable {
         for(int i=0;i<a.Regions.Count;i++)if(a.Regions[i]!=b.Regions[i])return false;
         return true;
     }
+    string applyFailure;
     bool Apply(Sample sample){
-        if(!IsCurrent(sample)||Bounds(sample.Window)!=sample.Bar||!NativeVisible())return false;
+        applyFailure=null;
+        if(!IsCurrent(sample)||Bounds(sample.Window)!=sample.Bar||!NativeVisible()){applyFailure="N10: Taskbar changed during inspection.";return false;}
         if(current!=null){
-            if(!IsCurrent(current)){Restore();return false;}
-            if(!Matches(current)){current=null;ClearMarker();return false;}
+            if(!IsCurrent(current)){Restore();applyFailure="N11: Explorer taskbar restarted.";return false;}
+            if(!Matches(current)){current=null;ClearMarker();applyFailure="N12: Taskbar shape changed externally.";return false;}
             if(SameRegions(current,sample))return true;
-        }else if(!Unshaped(sample.Window))return false;
-        IntPtr region=RegionFor(sample.Regions);if(region==IntPtr.Zero)return false;
-        if(!Mark(current,sample)){DeleteObject(region);return false;}
-        if(SetWindowRgn(sample.Window,region,true)==0){DeleteObject(region);if(current==null)ClearMarker();return false;}
+        }else if(!Unshaped(sample.Window)){applyFailure="N13: Windows already has a taskbar region. It was left alone.";return false;}
+        IntPtr region=RegionFor(sample.Regions);if(region==IntPtr.Zero){applyFailure="N14: Windows could not create the region.";return false;}
+        if(!Mark(current,sample)){DeleteObject(region);applyFailure="N15: Recovery data could not be saved.";return false;}
+        if(SetWindowRgn(sample.Window,region,true)==0){DeleteObject(region);if(current==null)ClearMarker();applyFailure="N16: Windows rejected the new taskbar shape.";return false;}
         current=sample;return true;
     }
     internal void Toggle(){
@@ -186,7 +196,10 @@ internal sealed class NativeTaskbarStyle : IDisposable {
             var task=pending;pending=null;
             if(enabled){
                 Sample sample=task.Status==TaskStatus.RanToCompletion?task.Result:null;
-                if(sample==null||!Apply(sample)){enabled=false;Restore();PillNotice.Show("Native taskbar","This Windows layout could not be styled safely. The original taskbar is unchanged.");}
+                if(sample==null||sample.Failure!=null||!Apply(sample)){
+                    string reason=sample==null?"N17: Inspection did not complete.":sample.Failure??applyFailure??"N18: Unknown error.";
+                    enabled=false;Restore();PillNotice.Show("Native taskbar",reason+"\nNative style was stopped. Send this code for diagnosis.");
+                }
                 else if(!announced){announced=true;PillNotice.Show("Native taskbar","Experimental native capsule style is active. Toggle it again to restore.");}
             }
         }
