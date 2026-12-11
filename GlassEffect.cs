@@ -205,6 +205,7 @@ internal sealed class GlassLayer:IDisposable {
     [DllImport("user32.dll",SetLastError=true)] static extern bool UpdateLayeredWindow(IntPtr hwnd,IntPtr dst,ref PointNative position,ref SizeNative size,IntPtr src,ref PointNative source,uint key,ref Blend blend,uint flags);
     [DllImport("user32.dll")] static extern bool ValidateRect(IntPtr hwnd,IntPtr rect);
     [DllImport("user32.dll",SetLastError=true)] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd,uint command);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc,ref BitmapInfo info,uint usage,out IntPtr bits,IntPtr section,uint offset);
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
@@ -262,6 +263,15 @@ internal sealed class GlassLayer:IDisposable {
         old=SelectObject(dc,dib);
         bitmap=new Bitmap(w,h,w*4,PixelFormat.Format32bppPArgb,bits);width=w;height=h;return true;
     }
+    // Do not reorder or resize a native surface on unchanged animation frames.
+    void PositionBackdrop(GlassBackdrop window,IntPtr after,Rectangle bounds){
+        if(window.TopMost!=owner.TopMost)window.TopMost=owner.TopMost;
+        if(!window.Visible){window.Bounds=bounds;window.Show();}
+        bool geometry=window.Bounds!=bounds,order=GetWindow(after,2)!=window.Handle;
+        if(!geometry&&!order)return;
+        uint flags=0x10|0x40;if(!geometry)flags|=0x1|0x2;if(!order)flags|=0x4;
+        SetWindowPos(window.Handle,after,bounds.X,bounds.Y,bounds.Width,bounds.Height,flags);
+    }
     internal void Sync(Rectangle top,Rectangle extension,float radius){
         if(!Active||!Native||!owner.Visible){HideBackdrops();return;}
         if(header==null)return;
@@ -270,20 +280,14 @@ internal sealed class GlassLayer:IDisposable {
             if(!header.Shape(top,extension,radius)){Native=false;HideBackdrops();return;}
             // One host backdrop window, two disjoint clips: no overlapping glass surfaces.
             Rectangle all=extension.IsEmpty?top:Rectangle.Union(top,extension);
-            if(header.TopMost!=owner.TopMost)header.TopMost=owner.TopMost;
-            if(!header.Visible){header.Bounds=all;header.Show();}
-            SetWindowPos(header.Handle,owner.Handle,all.X,all.Y,all.Width,all.Height,0x10|0x40);
+            PositionBackdrop(header,owner.Handle,all);
             return;
         }
         if(!header.Shape(top,Rectangle.Empty,radius)||(!extension.IsEmpty&&!body.Shape(extension,Rectangle.Empty,radius))){Native=false;HideBackdrops();return;}
-        if(header.TopMost!=owner.TopMost)header.TopMost=owner.TopMost;
-        if(!header.Visible){header.Bounds=top;header.Show();}
-        SetWindowPos(header.Handle,owner.Handle,top.X,top.Y,top.Width,top.Height,0x10|0x40);
+        PositionBackdrop(header,owner.Handle,top);
         if(body!=null){
             if(extension.IsEmpty)body.Hide();else{
-                if(body.TopMost!=owner.TopMost)body.TopMost=owner.TopMost;
-                if(!body.Visible){body.Bounds=extension;body.Show();}
-                SetWindowPos(body.Handle,header.Handle,extension.X,extension.Y,extension.Width,extension.Height,0x10|0x40);
+                PositionBackdrop(body,header.Handle,extension);
             }
         }
     }

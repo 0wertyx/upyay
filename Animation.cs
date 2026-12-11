@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -88,5 +90,60 @@ internal sealed class FramePump : IDisposable {
         if(disposed)return;
         disposed=true;running=false;changed.Set();
         worker.Join();changed.Dispose();
+    }
+}
+
+// One shared active-only UI scheduler for menu entrances, dismissals and
+// control feedback. No timer/thread per button and no work while idle.
+internal static class UiMotion {
+    sealed class Job {
+        internal Control Owner;internal object Key;internal long Started;
+        internal int Duration;internal Action<double> Frame;internal Action Done;
+    }
+    static readonly Dictionary<object,Job> jobs=new Dictionary<object,Job>();
+    static readonly List<Job> scratch=new List<Job>();
+    static Control dispatcher;
+    static FramePump pump;
+    static int hz;static string lastDisplay;
+    static bool shuttingDown;
+    internal static double Clamp(double t){return Math.Max(0,Math.Min(1,t));}
+    internal static double Out(double t){t=1-Clamp(t);return 1-t*t*t;}
+    internal static double In(double t){t=Clamp(t);return t*t;}
+    internal static double Mix(double from,double to,double t){return from+(to-from)*Clamp(t);}
+    internal static Color Mix(Color a,Color b,double t){
+        return Color.FromArgb((int)Math.Round(Mix(a.A,b.A,t)),(int)Math.Round(Mix(a.R,b.R,t)),(int)Math.Round(Mix(a.G,b.G,t)),(int)Math.Round(Mix(a.B,b.B,t)));
+    }
+    static void Ensure(){
+        if(pump!=null)return;
+        dispatcher=new Control();var handle=dispatcher.Handle;
+        pump=new FramePump(dispatcher,Tick);
+        Application.ApplicationExit+=delegate{
+            shuttingDown=true;jobs.Clear();if(pump!=null){pump.Dispose();pump=null;}
+            if(dispatcher!=null){dispatcher.Dispose();dispatcher=null;}
+        };
+    }
+    internal static void Begin(Control owner,object key,int duration,Action<double> frame,Action done=null){
+        if(shuttingDown||owner==null||owner.IsDisposed||owner.Disposing){Cancel(key);return;}
+        if(!owner.Visible||!owner.IsHandleCreated){Cancel(key);frame(1);if(done!=null)done();return;}
+        Ensure();
+        var job=new Job{Owner=owner,Key=key,Started=Stopwatch.GetTimestamp(),Duration=Math.Max(1,duration),Frame=frame,Done=done};
+        jobs[key]=job;frame(0);
+        var screen=Screen.FromControl(owner);bool idle=!pump.Running;
+        if(idle||screen.DeviceName!=lastDisplay){int target=DisplayCadence.RefreshRate(screen);lastDisplay=screen.DeviceName;if(idle||target>hz){hz=target;pump.Start(hz);}}
+    }
+    internal static void Cancel(object key){jobs.Remove(key);if(jobs.Count==0&&pump!=null)pump.Stop();}
+    static void Tick(){
+        if(shuttingDown)return;long now=Stopwatch.GetTimestamp();
+        scratch.Clear();scratch.AddRange(jobs.Values);
+        foreach(var job in scratch){
+            Job current;if(!jobs.TryGetValue(job.Key,out current)||!Object.ReferenceEquals(current,job))continue;
+            if(job.Owner.IsDisposed||job.Owner.Disposing||!job.Owner.IsHandleCreated||!job.Owner.Visible){jobs.Remove(job.Key);continue;}
+            double t=Clamp((now-job.Started)*1000.0/Stopwatch.Frequency/job.Duration);
+            job.Frame(t);
+            if(t>=1&&jobs.TryGetValue(job.Key,out current)&&Object.ReferenceEquals(current,job)){
+                jobs.Remove(job.Key);if(job.Done!=null)job.Done();
+            }
+        }
+        scratch.Clear();if(jobs.Count==0&&pump!=null)pump.Stop();
     }
 }

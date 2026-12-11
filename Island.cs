@@ -195,7 +195,7 @@ internal sealed class Island : Form
     private void Toggle() { expanded = !expanded; hoverUntil = clock.ElapsedMilliseconds + 500; if(!frames.Running) TickFrame(); }
     private void ShowMenu(Point anchor)
     {
-        if(popup != null) { popup.Close(); return; }
+        if(popup != null) { popup.Dismiss(); return; }
         popup = new IslandMenu(scale, ownedIcon);
         popup.Add("Control center", false, ShowAppearance);
         popup.Add("Floating modules",modules.Enabled,modules.ShowSettings);
@@ -232,7 +232,7 @@ internal sealed class Island : Form
     internal void ShowQuick(DockKind kind){Point point=Cursor.Position;ShowQuick(kind,new Rectangle(point.X,point.Y,1,1),appearance);}
     internal void ShowQuick(DockKind kind,Rectangle anchor,AppearanceSettings theme){
         if(shuttingDown)return;
-        if(quickPanel!=null&&!quickPanel.IsDisposed){bool same=quickKind==kind;quickPanel.Close();if(same)return;}
+        if(quickPanel!=null&&!quickPanel.IsDisposed){bool same=quickKind==kind;if(same){quickPanel.Dismiss();return;}quickPanel.Close();}
         Point at=new Point(anchor.Left+anchor.Width/2,anchor.Top+anchor.Height/2);QuickPanel panel=null;
         switch(kind){
             case DockKind.Start:panel=new LauncherPanel(at);break;

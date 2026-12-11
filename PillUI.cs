@@ -58,42 +58,55 @@ internal class PillButton : Button {
     internal static readonly Color White=Color.FromArgb(244,244,246);
     internal Color? FillColor, TextColor;
     bool hover, down, selected;
-    internal bool Selected {get{return selected;} set{selected=value;Invalidate();}}
+    double hoverMotion,pressMotion,selectMotion;
+    internal bool Selected {get{return selected;} set{if(selected==value)return;selected=value;AnimateState();}}
     internal PillButton() {
         FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0; UseVisualStyleBackColor=false;
         BackColor=Ink; ForeColor=White; Cursor=Cursors.Hand;
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
     }
-    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
-    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;down=false;Invalidate();}
-    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);down=true;Invalidate();}
-    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);down=false;Invalidate();}
+    void AnimateState(){
+        double a=hoverMotion,b=pressMotion,c=selectMotion,ha=hover?1:0,hb=down?1:0,hc=selected?1:0;
+        UiMotion.Begin(this,this,down?85:150,t=>{double u=UiMotion.Out(t);hoverMotion=UiMotion.Mix(a,ha,u);pressMotion=UiMotion.Mix(b,hb,u);selectMotion=UiMotion.Mix(c,hc,u);Invalidate();});
+    }
+    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;AnimateState();}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;down=false;AnimateState();}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left){down=true;AnimateState();}}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);down=false;AnimateState();}
+    protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(down&&!Capture){down=false;AnimateState();}}
     protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
     protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+    protected override void Dispose(bool disposing){if(disposing)UiMotion.Cancel(this);base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e) {
         var g=e.Graphics;g.Clear(Parent==null?Ink:Parent.BackColor); g.SmoothingMode=SmoothingMode.AntiAlias;
         if(Width<3||Height<3)return;
-        var r=new RectangleF(1,1,Width-2,Height-2);
+        float inset=(float)(1+pressMotion*1.6);var r=new RectangleF(inset,inset,Width-2*inset,Height-2*inset);
+        if(r.Width<1||r.Height<1)return;
         bool flyout=Parent is QuickPanel;Color baseTint=Parent==null?Ink:Parent.BackColor;
-        Color fill=FillColor??(selected?Color.FromArgb(225,225,230):flyout?down?ControlPaint.Light(baseTint,.22f):hover?ControlPaint.Light(baseTint,.14f):baseTint:down?Color.FromArgb(67,67,72):hover?Color.FromArgb(47,47,51):Surface);
-        Color fg=TextColor??(selected?Ink:White);
+        Color idle=flyout?UiMotion.Mix(baseTint,Color.White,.035):Surface;
+        Color hovered=UiMotion.Mix(idle,Color.White,flyout ? .11 : .14);
+        Color pressed=UiMotion.Mix(hovered,Color.White,.12);
+        Color chosen=flyout?UiMotion.Mix(baseTint,Color.FromArgb(191,169,255),.30):Color.FromArgb(225,225,230);
+        Color fill=FillColor??UiMotion.Mix(UiMotion.Mix(UiMotion.Mix(idle,hovered,hoverMotion),pressed,pressMotion),chosen,selectMotion);
+        Color fg=TextColor??(flyout?White:UiMotion.Mix(White,Ink,selectMotion));
+        Color rim=Focused?Color.FromArgb(190,190,200):UiMotion.Mix(flyout?UiMotion.Mix(baseTint,Color.White,.09):Edge,flyout?Color.FromArgb(170,148,235):Color.FromArgb(238,238,240),selectMotion);
         using(var path=Island.Round(r,r.Height/2))
         using(var brush=new SolidBrush(fill))
-        using(var pen=new Pen(Focused?White:selected?Color.FromArgb(238,238,240):Edge)) {
-            g.FillPath(brush,path);if(!flyout||selected||hover||down||Focused||FillColor.HasValue)g.DrawPath(pen,path);
+        using(var pen=new Pen(rim)) {
+            g.FillPath(brush,path);if(!flyout||selectMotion>.005||hoverMotion>.005||pressMotion>.005||Focused||FillColor.HasValue)g.DrawPath(pen,path);
         }
         var flags=TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
         flags|=TextAlign==ContentAlignment.MiddleLeft?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter;
         int iconWidth=Image==null?0:30;if(Image!=null)g.DrawImage(Image,new Rectangle(12,(Height-24)/2,24,24));
         var textBounds=new Rectangle(Padding.Left+5+iconWidth,1,Math.Max(1,Width-Padding.Horizontal-10-iconWidth),Height-2);
-        TextRenderer.DrawText(g,Text,Font,textBounds,Enabled?fg:selected?Ink:Color.Gray,flags);
+        TextRenderer.DrawText(g,Text,Font,textBounds,Enabled?fg:Color.Gray,flags);
     }
 }
 internal sealed class PillSlider : Control {
-    readonly int min,max;int value;bool held;
+    readonly int min,max;int value;double displayValue;bool held;
     internal event Action<int> Changed;
-    internal PillSlider(int min,int max,int value){this.min=min;this.max=max;this.value=Math.Max(min,Math.Min(max,value));SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable,true);TabStop=true;Cursor=Cursors.Hand;AccessibleRole=AccessibleRole.Slider;}
-    internal int Value{get{return value;}set{int n=Math.Max(min,Math.Min(max,value));if(n==this.value)return;this.value=n;Invalidate();}}
+    internal PillSlider(int min,int max,int value){this.min=min;this.max=max;this.value=Math.Max(min,Math.Min(max,value));displayValue=this.value;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable,true);TabStop=true;Cursor=Cursors.Hand;AccessibleRole=AccessibleRole.Slider;}
+    internal int Value{get{return value;}set{int n=Math.Max(min,Math.Min(max,value));if(n==this.value)return;this.value=n;if(held){UiMotion.Cancel(this);displayValue=n;Invalidate();}else{double old=displayValue;UiMotion.Begin(this,this,125,t=>{displayValue=UiMotion.Mix(old,n,UiMotion.Out(t));Invalidate();});}}}
     internal static int Map(int x,int width,int min,int max){double ratio=Math.Max(0.0,Math.Min(1.0,(x-8)/(double)Math.Max(1,width-16)));return min+(int)Math.Round((max-min)*ratio);}
     void SetUser(int n){int old=Value;Value=n;if(old!=Value&&Changed!=null)Changed(Value);}
     protected override bool IsInputKey(Keys key){return key==Keys.Left||key==Keys.Right||key==Keys.Home||key==Keys.End||base.IsInputKey(key);}
@@ -102,7 +115,8 @@ internal sealed class PillSlider : Control {
     protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(held)SetUser(Map(e.X,Width,min,max));}
     protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);held=false;Capture=false;}
     protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture)held=false;}
-    protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Parent==null?PillButton.Ink:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;float w=Math.Max(1,Width-16),y=Height/2f,x=8+w*(Value-min)/Math.Max(1f,max-min);
+    protected override void Dispose(bool disposing){if(disposing)UiMotion.Cancel(this);base.Dispose(disposing);}
+    protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Parent==null?PillButton.Ink:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;float w=Math.Max(1,Width-16),y=Height/2f,x=8+w*(float)(displayValue-min)/Math.Max(1f,max-min);
         using(var path=Island.Round(new RectangleF(8,y-4,w,8),4))using(var b=new SolidBrush(PillButton.Edge))g.FillPath(b,path);
         if(x>8)using(var path=Island.Round(new RectangleF(8,y-4,x-8,8),4))using(var b=new SolidBrush(Parent is QuickPanel?PillButton.White:Color.FromArgb(188,163,255)))g.FillPath(b,path);
         using(var b=new SolidBrush(PillButton.White))g.FillEllipse(b,x-6,y-6,12,12);
@@ -160,15 +174,46 @@ internal sealed class PillTextBox:TextBox {
 internal class PillWindow : Form {
     Point dragMouse,dragForm; bool dragging;
     int shapeWidth,shapeHeight;float shapeRadius;
+    readonly object windowMotion=new object();Point resting;bool uiReady,transition,closingMotion,applyingMotion;int visibilityRevision;
     internal PillWindow(string caption,Size size) {
         Text=caption; FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi; ClientSize=size; BackColor=PillButton.Ink; ForeColor=PillButton.White;
         Font=new Font("Segoe UI",10); DoubleBuffered=true; KeyPreview=true;
-        Opacity=1;
-        
-        KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Escape){Close();e.Handled=true;}};
+        Opacity=.98;uiReady=true;
+        KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Escape){Dismiss();e.Handled=true;}};
     }
     protected virtual float WindowRadius{get{return 24;}}
+    // Keep a single WS_EX_LAYERED HWND throughout its lifetime. Never toggle
+    // native DWM acrylic under WinForms child windows or fade down to zero.
+    protected virtual double RestOpacity{get{return .98;}}
+    protected virtual int EntryOffset{get{return -12;}}
+    protected override void SetVisibleCore(bool value){
+        if(uiReady&&value&&!Visible)Opacity=Math.Max(.64,RestOpacity*.76);
+        base.SetVisibleCore(value);
+    }
+    protected override void OnVisibleChanged(EventArgs e){
+        base.OnVisibleChanged(e);if(!uiReady)return;int generation=++visibilityRevision;
+        if(Visible&&IsHandleCreated){try{BeginInvoke((Action)delegate{if(generation==visibilityRevision&&Visible&&!IsDisposed&&!closingMotion)BeginOpen();});}catch(InvalidOperationException){}}
+        else{UiMotion.Cancel(windowMotion);if(transition&&!closingMotion&&!IsDisposed){applyingMotion=true;try{Location=resting;}finally{applyingMotion=false;}}transition=false;closingMotion=false;}
+    }
+    void BeginOpen(){
+        resting=Location;int dy=EntryOffset;double target=RestOpacity,start=Math.Max(.64,target*.76);transition=true;closingMotion=false;
+        UiMotion.Begin(this,windowMotion,220,t=>{double u=UiMotion.Out(t);ApplyVisual(new Point(resting.X,resting.Y+(int)Math.Round(dy*(1-u))),UiMotion.Mix(start,target,u));},delegate{transition=false;});
+    }
+    void ApplyVisual(Point pos,double alpha){
+        applyingMotion=true;try{if(Location!=pos)Location=pos;if(Math.Abs(Opacity-alpha)>.002)Opacity=alpha;}finally{applyingMotion=false;}
+    }
+    protected override void OnLocationChanged(EventArgs e){
+        base.OnLocationChanged(e);if(transition&&!applyingMotion&&!closingMotion){UiMotion.Cancel(windowMotion);transition=false;resting=Location;Opacity=RestOpacity;}
+    }
+    internal void Dismiss(){
+        if(IsDisposed||closingMotion)return;
+        if(!Visible||!IsHandleCreated){Close();return;}
+        UiMotion.Cancel(windowMotion);Point start=Location;double alpha=Opacity;int dy=EntryOffset/2;transition=true;closingMotion=true;
+        UiMotion.Begin(this,windowMotion,145,t=>{double u=UiMotion.In(t);ApplyVisual(new Point(start.X,start.Y+(int)Math.Round(dy*u)),UiMotion.Mix(alpha,Math.Max(.64,RestOpacity*.76),u));},delegate{transition=false;Close();});
+    }
+    protected override void Dispose(bool disposing){if(disposing)UiMotion.Cancel(windowMotion);base.Dispose(disposing);}
+
     protected override void OnResize(EventArgs e){base.OnResize(e);ApplyWindowShape();}
     protected void ApplyWindowShape(){
         if(Width<2||Height<2)return;float r=Math.Min(WindowRadius,Height/2f);
@@ -195,7 +240,7 @@ internal class PillWindow : Form {
         label.MouseMove+=delegate{if(dragging){var p=Cursor.Position;Location=new Point(dragForm.X+p.X-dragMouse.X,dragForm.Y+p.Y-dragMouse.Y);}};
         label.MouseUp+=delegate{dragging=false;label.Capture=false;};
         label.MouseCaptureChanged+=delegate{dragging=false;};
-        Pill("×",width-67,14,47,40,Close);
+        Pill("×",width-67,14,47,40,Dismiss);
     }
     protected override void OnPaint(PaintEventArgs e) {base.OnPaint(e);if(Width<3||Height<3)return;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Island.Round(new RectangleF(0.7f,0.7f,Width-1.4f,Height-1.4f),23))using(var pen=new Pen(PillButton.Edge))e.Graphics.DrawPath(pen,path);}
 }
