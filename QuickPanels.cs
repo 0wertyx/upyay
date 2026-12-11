@@ -140,7 +140,7 @@ internal class QuickPanel:PillWindow {
         Attach(new Rectangle(point.X,point.Y,1,1),AppearanceSettings.Load());
         Deactivate+=delegate{
             if(!opened||closing||IsDisposed)return;
-            try{BeginInvoke((Action)delegate{if(!IsDisposed&&Visible&&!ContainsFocus&&Form.ActiveForm!=this)Dismiss();});}catch(InvalidOperationException){}
+            try{BeginInvoke((Action)delegate{if(!IsDisposed&&Visible&&!ContainsFocus&&Form.ActiveForm!=this&&!(Owner!=null&&!Owner.IsDisposed&&Owner.Bounds.Contains(Cursor.Position)))Dismiss();});}catch(InvalidOperationException){}
         };
         FormClosing+=delegate{closing=true;};
     }
