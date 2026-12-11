@@ -72,6 +72,15 @@ namespace VioletOS {
                 if(!soft)return 26;
                 if(image.GetPixel(80,1).A<=image.GetPixel(80,27).A)return 27;
             }
+            var islandTheme=new AppearanceSettings{Background=Color.FromArgb(19,19,19),Opacity=100};
+            var profile=new DockProfile(islandTheme){Alignment=2,Top=true,IconPercent=115,ShowIndicators=false};
+            profile.Theme.Background=Color.FromArgb(35,22,54);profile.Theme.Opacity=75;profile.Theme.Glass=false;
+            if(islandTheme.Opacity!=100||islandTheme.Background==profile.Theme.Background)return 29;
+            var restored=new DockProfile(islandTheme);
+            if(!restored.Read(profile.Serialize().Split(','))||restored.Serialize()!=profile.Serialize()||restored.Theme.Glass)return 30;
+            if(restored.Read(new[]{"dock","bad"})||restored.Serialize()!=profile.Serialize())return 31;
+            var monitor=new Rectangle(-1920,0,1920,1080);
+            if(DockEdgeLayout.RowStart(monitor,600,8,0)!=-1912||DockEdgeLayout.RowStart(monitor,600,8,1)!=-1260||DockEdgeLayout.RowStart(monitor,600,8,2)!=-608)return 32;
             return 0;
         }
         [STAThread] static int Main(string[] args) {

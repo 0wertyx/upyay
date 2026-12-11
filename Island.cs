@@ -14,6 +14,10 @@ internal static class Program
     [STAThread] static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--self-test") return VioletOS.Program.SelfTest();
+        if(args.Length>0&&args[0]=="--taskbar-auto-hide"){
+            if(args.Length!=2||(args[1]!="on"&&args[1]!="off"))return 2;
+            return WindowsTaskbar.SetAutoHide(args[1]=="on")?0:1;
+        }
         try { SetProcessDPIAware(); } catch { }
         bool first;
         using (var mutex = new System.Threading.Mutex(true, "Local\\VioletIslandDesktop", out first))
@@ -217,7 +221,7 @@ internal sealed class Island : Form
     {
         if(settingsOpen) return;
         settingsOpen=true;
-        try { using(var dialog = new AppearanceDialog(appearance, ApplyAppearance,modules.ShowSettings)) dialog.ShowDialog(); }
+        try { using(var dialog = new AppearanceDialog(appearance, ApplyAppearance,modules.ShowSettings,modules.ShowDockAppearance)) dialog.ShowDialog(); }
         finally { settingsOpen=false; }
     }
     private int CompositeLeft(Rectangle screen,int total,int leftWing){

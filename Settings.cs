@@ -10,6 +10,7 @@ internal sealed class AppearanceSettings {
     internal int Alignment=1, Radius=27, Opacity=100;
     internal bool AutoHide=true, Glass=true, NativeAcrylic=false;
     internal Color Background=Color.FromArgb(19,19,19), Border=Color.FromArgb(63,63,63);
+    internal AppearanceSettings Copy(){return (AppearanceSettings)MemberwiseClone();}
     private static string FilePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"upyay","appearance.txt"); } }
     internal static AppearanceSettings Load() {
         var settings=new AppearanceSettings();
@@ -55,9 +56,17 @@ internal static class WindowsTaskbar {
     }
     internal static bool SetAutoHide(bool enabled) {
         AppBarData data=Data(); if(data.Window==IntPtr.Zero) return false;
-        data.Param=new IntPtr(2|(enabled?1:0)); // Preserve always-on-top, as required by modern Windows.
+        data.Param=new IntPtr(2|(enabled?1:0));
         SHAppBarMessage(10,ref data);
         return IsHidden()==enabled;
+    }
+    // Only the explicit taskbar-state helper is elevated; the actual dock and app launchers remain at normal privileges.
+    internal static bool SetAutoHideWithAdmin(bool enabled){
+        using(var process=Process.Start(new ProcessStartInfo(Application.ExecutablePath){
+            UseShellExecute=true,Verb="runas",Arguments="--taskbar-auto-hide "+(enabled?"on":"off")
+        })){
+            return process!=null&&process.WaitForExit(6000)&&process.ExitCode==0&&IsHidden()==enabled;
+        }
     }
 }
 
@@ -65,15 +74,15 @@ internal sealed class AppearanceDialog : PillWindow {
     readonly Action<AppearanceSettings> apply;
     readonly PillButton[] positions=new PillButton[3];
     readonly Label state,hz;
-    readonly PillButton topHide,glassButton,taskbarHide,radiusValue,opacityValue;
+    readonly PillButton topHide,glassButton,taskbarHide,taskbarAdmin,radiusValue,opacityValue;
     readonly TextBox backgroundHex,borderHex;
     int position,radius,opacity;
     bool hide,glass,nativeAcrylic;
-    internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply,Action showModules):base("upyay · Control center",new Size(570,620)) {
+    internal AppearanceDialog(AppearanceSettings settings,Action<AppearanceSettings> apply,Action showModules,Action showDockAppearance):base("upyay · Control center",new Size(570,654)) {
         this.apply=apply;
         Header("Control center",570);
         hz=LabelAt("",20,61,355,24,true);
-        Pill("Floating modules",385,56,165,36,showModules);
+        Pill("Dock settings",385,56,165,36,showModules);
         LabelAt("UPYAY TOP PANEL",20,94,530,25,true);
         LabelAt("Position",20,126,120,35);
         string[] labels={"Left","Center","Right"};
@@ -100,14 +109,16 @@ internal sealed class AppearanceDialog : PillWindow {
         AddSwatch(borderHex,311,310,Color.FromArgb(220,220,224));
         AddSwatch(borderHex,358,310,Color.FromArgb(156,119,255));
         AddSwatch(borderHex,405,310,Color.FromArgb(92,166,183));
-        LabelAt("WINDOWS TASKBAR",20,359,530,25,true);
-        taskbarHide=Pill("Automatic hiding",20,391,530,41,ToggleTaskbar);
-        Pill("Alignment & icons  ↗",20,441,255,41,delegate{Open("ms-settings:taskbar");});
-        Pill("Color & transparency  ↗",285,441,265,41,delegate{Open("ms-settings:colors");});
-        LabelAt("↗ opens the native Windows Settings page.",20,487,530,24,true);
-        state=LabelAt("",20,518,530,30,true);
-        Pill("Reset panel",20,565,170,40,delegate{Fill(new AppearanceSettings());state.Text="Defaults selected; apply to save.";});
-        Pill("Save & apply",200,565,350,40,Save,true);
+        LabelAt("UPYAY DOCK · INDEPENDENT",20,359,530,25,true);
+        Pill("Layout & icons",20,390,255,41,showModules);
+        Pill("Color & glass",285,390,265,41,showDockAppearance);
+        LabelAt("WINDOWS TASKBAR · OPTIONAL",20,447,530,25,true);
+        taskbarHide=Pill("Automatic hiding",20,477,304,41,delegate{ToggleTaskbar(false);});
+        taskbarAdmin=Pill("Toggle via admin (UAC)",334,477,216,41,delegate{ToggleTaskbar(true);});
+        LabelAt("Native bar remains recoverable. The admin helper changes only auto-hide.",20,523,530,37,true);
+        state=LabelAt("",20,559,530,38,true);
+        Pill("Reset panel",20,605,170,40,delegate{Fill(new AppearanceSettings());state.Text="Defaults selected; apply to save.";});
+        Pill("Save & apply",200,605,350,40,Save,true);
         Fill(settings);
         RefreshStatus(); Activated+=delegate{RefreshStatus();};
     }
@@ -149,15 +160,17 @@ internal sealed class AppearanceDialog : PillWindow {
     private void RefreshStatus() {
         bool? hidden=WindowsTaskbar.IsHidden();
         taskbarHide.Text=hidden.HasValue?"Windows taskbar auto-hide: "+(hidden.Value?"ON":"OFF"):"Windows taskbar unavailable";
-        taskbarHide.Selected=hidden==true;taskbarHide.Enabled=hidden.HasValue;
+        taskbarHide.Selected=hidden==true;taskbarHide.Enabled=hidden.HasValue;taskbarAdmin.Enabled=hidden.HasValue;
         int refresh=DisplayCadence.RefreshRate(Screen.PrimaryScreen);
         hz.Text=String.Format("Display  ·  {0} Hz   /   animation target {0} FPS",refresh);
     }
-    private void ToggleTaskbar() {
+    private void ToggleTaskbar(bool elevate) {
         bool? before=WindowsTaskbar.IsHidden();
-        if(!before.HasValue || !WindowsTaskbar.SetAutoHide(!before.Value))state.Text="Windows did not confirm the requested state.";
-        else state.Text="Windows taskbar updated.";
+        try{
+            if(!before.HasValue||!(elevate?WindowsTaskbar.SetAutoHideWithAdmin(!before.Value):WindowsTaskbar.SetAutoHide(!before.Value)))state.Text="Windows did not confirm the requested state.";
+            else state.Text="Windows taskbar updated.";
+        }catch(System.ComponentModel.Win32Exception){state.Text="Administrator request cancelled or unavailable.";}
+        catch(InvalidOperationException){state.Text="Administrator helper could not be started.";}
         RefreshStatus();
     }
-    private void Open(string uri){try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}catch(Exception ex){state.Text=ex.Message;}}
 }
