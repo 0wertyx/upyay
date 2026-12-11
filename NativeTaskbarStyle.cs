@@ -29,6 +29,9 @@ internal static class NativeTaskbarLayout {
         if(regions.Count<2||regions.Count>4||regions[regions.Count-1].Right<bar.Width*.85||regions[0].Left>bar.Width*.75){regions.Clear();return false;}
         return true;
     }
+    internal static bool IsFullRegion(Rectangle original,Size bar){
+        return original.Width>0&&original.Height>0&&Math.Abs((long)original.Left)<=2&&Math.Abs((long)original.Top)<=2&&Math.Abs((long)original.Right-bar.Width)<=2&&Math.Abs((long)original.Bottom-bar.Height)<=2;
+    }
     static Rectangle Expand(int left,int right,Rectangle bar,int pad){
         int x=Math.Max(0,left-pad),end=Math.Min(bar.Width,right+pad);
         return new Rectangle(x,0,end-x,bar.Height);
@@ -44,9 +47,10 @@ internal sealed class NativeTaskbarStyle : IDisposable {
     [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int left,int top,int right,int bottom);
     [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int left,int top,int right,int bottom,int width,int height);
     [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dest,IntPtr a,IntPtr b,int mode);
+    [DllImport("gdi32.dll")] static extern int GetRgnBox(IntPtr region,out NativeRect bounds);
     [DllImport("gdi32.dll")] static extern bool EqualRgn(IntPtr a,IntPtr b);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
-    sealed class Sample {internal IntPtr Window;internal uint Pid;internal Rectangle Bar;internal List<Rectangle> Regions;internal string Failure;}
+    sealed class Sample {internal IntPtr Window;internal uint Pid;internal Rectangle Bar;internal List<Rectangle> Regions;internal Rectangle? Original;internal string Failure;}
     Task<Sample> pending;
     Sample current;
     bool enabled,disposed,announced;
@@ -112,37 +116,68 @@ internal sealed class NativeTaskbarStyle : IDisposable {
             return new Sample{Window=hwnd,Pid=Pid(hwnd),Bar=bar,Regions=regions};
         }catch(Exception ex){return Fail("N09: Accessibility query failed ("+ex.GetType().Name+").");}
     }
-    static IntPtr RegionFor(List<Rectangle> regions){
+    static IntPtr RegionFor(Sample sample){
         IntPtr full=CreateRectRgn(0,0,0,0);if(full==IntPtr.Zero)return IntPtr.Zero;
-        foreach(var r in regions){
+        foreach(var r in sample.Regions){
             int radius=Math.Min(r.Height,Math.Max(8,r.Width/2));
             IntPtr part=CreateRoundRectRgn(r.Left,r.Top,r.Right+1,r.Bottom+1,radius,radius);
             if(part==IntPtr.Zero){DeleteObject(full);return IntPtr.Zero;}
             int ok=CombineRgn(full,full,part,2);DeleteObject(part);
             if(ok==0){DeleteObject(full);return IntPtr.Zero;}
         }
+        if(sample.Original.HasValue){
+            var r=sample.Original.Value;IntPtr original=CreateRectRgn(r.Left,r.Top,r.Right,r.Bottom);
+            if(original==IntPtr.Zero){DeleteObject(full);return IntPtr.Zero;}
+            int ok=CombineRgn(full,full,original,1);DeleteObject(original);
+            if(ok==0||ok==1){DeleteObject(full);return IntPtr.Zero;}
+        }
         return full;
     }
     static bool Matches(Sample s){
         if(!IsCurrent(s))return false;
-        IntPtr actual=CreateRectRgn(0,0,0,0),expected=RegionFor(s.Regions);
+        IntPtr actual=CreateRectRgn(0,0,0,0),expected=RegionFor(s);
         try{return actual!=IntPtr.Zero&&expected!=IntPtr.Zero&&GetWindowRgn(s.Window,actual)!=0&&EqualRgn(actual,expected);}
         finally{if(actual!=IntPtr.Zero)DeleteObject(actual);if(expected!=IntPtr.Zero)DeleteObject(expected);}
     }
-    static bool Unshaped(IntPtr hwnd){
-        IntPtr r=CreateRectRgn(0,0,0,0);if(r==IntPtr.Zero)return false;
-        try{return GetWindowRgn(hwnd,r)==0;}finally{DeleteObject(r);}
+    static bool CaptureOriginal(Sample sample,out string error){
+        error=null;IntPtr region=CreateRectRgn(0,0,0,0);
+        if(region==IntPtr.Zero){error="N13: Could not inspect the existing taskbar region.";return false;}
+        try{
+            int kind=GetWindowRgn(sample.Window,region);
+            if(kind==0){sample.Original=null;return true;}
+            NativeRect bounds;
+            if(kind!=2||GetRgnBox(region,out bounds)!=2){error="N13: Existing region is not a single rectangle (type "+kind+"). Left unchanged.";return false;}
+            Rectangle original=Rectangle.FromLTRB(bounds.Left,bounds.Top,bounds.Right,bounds.Bottom);
+            if(!NativeTaskbarLayout.IsFullRegion(original,sample.Bar.Size)){error="N13: Existing region is already clipped ("+original.Width+" × "+original.Height+" px). Left unchanged.";return false;}
+            sample.Original=original;return true;
+        }finally{DeleteObject(region);}
+    }
+    static bool RestoreOriginal(Sample sample){
+        if(!sample.Original.HasValue)return SetWindowRgn(sample.Window,IntPtr.Zero,true)!=0;
+        var r=sample.Original.Value;IntPtr original=CreateRectRgn(r.Left,r.Top,r.Right,r.Bottom);
+        if(original==IntPtr.Zero)return false;
+        if(SetWindowRgn(sample.Window,original,true)!=0)return true;
+        DeleteObject(original);return false;
     }
     static string Encode(Sample s){
         var pieces=new List<string>{s.Window.ToInt64().ToString(CultureInfo.InvariantCulture),s.Pid.ToString(CultureInfo.InvariantCulture)};
+        if(s.Original.HasValue){var o=s.Original.Value;pieces.Add("base="+o.X+","+o.Y+","+o.Width+","+o.Height);}
         foreach(var r in s.Regions)pieces.Add(r.X+","+r.Y+","+r.Width+","+r.Height);
         return String.Join(";",pieces.ToArray());
     }
     static Sample Decode(string value){
         try{
-            string[] parts=value.Split(';');if(parts.Length<4||parts.Length>6)return null;
+            string[] parts=value.Split(';');if(parts.Length<4||parts.Length>7)return null;
             var sample=new Sample{Window=new IntPtr(Int64.Parse(parts[0],CultureInfo.InvariantCulture)),Pid=UInt32.Parse(parts[1],CultureInfo.InvariantCulture),Regions=new List<Rectangle>()};
-            for(int i=2;i<parts.Length;i++){string[] v=parts[i].Split(',');if(v.Length!=4)return null;int x=Int32.Parse(v[0]),y=Int32.Parse(v[1]),w=Int32.Parse(v[2]),h=Int32.Parse(v[3]);if(x<0||y!=0||w<1||w>16384||h<28||h>100)return null;sample.Regions.Add(new Rectangle(x,y,w,h));}
+            int offset=2;
+            if(parts[2].StartsWith("base=",StringComparison.Ordinal)){
+                string[] b=parts[2].Substring(5).Split(',');if(b.Length!=4)return null;
+                int x=Int32.Parse(b[0]),y=Int32.Parse(b[1]),w=Int32.Parse(b[2]),h=Int32.Parse(b[3]);
+                if(x<-2||x>2||y<-2||y>2||w<1||w>16386||h<24||h>104)return null;
+                sample.Original=new Rectangle(x,y,w,h);offset++;
+            }
+            if(parts.Length-offset<2||parts.Length-offset>4)return null;
+            for(int i=offset;i<parts.Length;i++){string[] v=parts[i].Split(',');if(v.Length!=4)return null;int x=Int32.Parse(v[0]),y=Int32.Parse(v[1]),w=Int32.Parse(v[2]),h=Int32.Parse(v[3]);if(x<0||x>16384||y!=0||w<1||w>16384||h<28||h>100)return null;sample.Regions.Add(new Rectangle(x,y,w,h));}
             return sample;
         }catch{return null;}
     }
@@ -155,7 +190,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
             if(!File.Exists(Marker))return true;
             foreach(string line in File.ReadAllLines(Marker)){
                 var saved=Decode(line);if(saved==null||!Matches(saved))continue;
-                if(SetWindowRgn(saved.Window,IntPtr.Zero,true)==0)return false;
+                if(!RestoreOriginal(saved))return false;
                 break;
             }
             ClearMarker();return true;
@@ -163,7 +198,7 @@ internal sealed class NativeTaskbarStyle : IDisposable {
     }
     void Restore(){
         if(current==null)return;
-        if(Matches(current)){if(SetWindowRgn(current.Window,IntPtr.Zero,true)==0)return;}
+        if(Matches(current)){if(!RestoreOriginal(current))return;}
         current=null;ClearMarker();
     }
     static bool SameRegions(Sample a,Sample b){
@@ -178,9 +213,10 @@ internal sealed class NativeTaskbarStyle : IDisposable {
         if(current!=null){
             if(!IsCurrent(current)){Restore();applyFailure="N11: Explorer taskbar restarted.";return false;}
             if(!Matches(current)){current=null;ClearMarker();applyFailure="N12: Taskbar shape changed externally.";return false;}
+            sample.Original=current.Original;
             if(SameRegions(current,sample))return true;
-        }else if(!Unshaped(sample.Window)){applyFailure="N13: Windows already has a taskbar region. It was left alone.";return false;}
-        IntPtr region=RegionFor(sample.Regions);if(region==IntPtr.Zero){applyFailure="N14: Windows could not create the region.";return false;}
+        }else if(!CaptureOriginal(sample,out applyFailure))return false;
+        IntPtr region=RegionFor(sample);if(region==IntPtr.Zero){applyFailure="N14: Windows could not create the region.";return false;}
         if(!Mark(current,sample)){DeleteObject(region);applyFailure="N15: Recovery data could not be saved.";return false;}
         if(SetWindowRgn(sample.Window,region,true)==0){DeleteObject(region);if(current==null)ClearMarker();applyFailure="N16: Windows rejected the new taskbar shape.";return false;}
         current=sample;return true;
