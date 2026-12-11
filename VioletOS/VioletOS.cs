@@ -30,6 +30,14 @@ namespace VioletOS {
                 if(!right.IsVisible(378,27)||right.IsVisible(378,110)||!right.IsVisible(174,160))return 6;
                 if(!both.IsVisible(30,27)||!both.IsVisible(438,27)||both.IsVisible(30,110)||both.IsVisible(438,110)||!both.IsVisible(234,160))return 7;
             }
+            Rectangle work=new Rectangle(0,0,1920,1040),topIsland=new Rectangle(786,8,348,54),edge;
+            var obstacles=new List<Rectangle>{topIsland,new Rectangle(120,978,100,54)};
+            if(!DockEdgeLayout.TryPlace(work,128,54,850,true,8,obstacles,out edge)||edge.Y!=8||edge.IntersectsWith(topIsland))return 8;
+            if(!DockEdgeLayout.TryPlace(work,128,54,140,false,8,obstacles,out edge)||edge.Y!=978||edge.IntersectsWith(obstacles[1]))return 9;
+            if(!DockEdgeLayout.PreferTop(work,100)||DockEdgeLayout.PreferTop(work,900))return 10;
+            var narrow=new Rectangle(0,0,200,100);if(DockEdgeLayout.TryPlace(narrow,220,54,0,true,8,new List<Rectangle>(),out edge))return 11;
+            var offset=new Rectangle(-1920,150,1920,1000);
+            if(!DockEdgeLayout.TryPlace(offset,90,54,-1850,true,8,new List<Rectangle>(),out edge)||edge.Top!=158||!offset.Contains(edge))return 12;
             return 0;
         }
         [STAThread] static int Main(string[] args) {
